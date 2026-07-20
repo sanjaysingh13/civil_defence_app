@@ -6,6 +6,7 @@ URL patterns:
   /incident/                    → incident-list   — paginated table of all incidents
   /incident/dispatch/           → incident-dispatch — log new incident + dispatch resources
   /incident/<pk>/               → incident-detail — full detail card for one incident
+  /incident/<pk>/edit/          → incident-edit   — update open incident + add resources
   /incident/<pk>/report/        → incident-report — file post-incident report + upload media
 """
 
@@ -41,6 +42,15 @@ urlpatterns = [
         "<int:pk>/",
         views.IncidentDetailView.as_view(),
         name="incident-detail",
+    ),
+
+    # ── Unit In-Charge: edit open incident + dispatch additional resources ───
+    # GET  /incident/<pk>/edit/ → edit form pre-filled with incident data
+    # POST /incident/<pk>/edit/ → save changes + append new assignments/allocs
+    path(
+        "<int:pk>/edit/",
+        views.IncidentEditView.as_view(),
+        name="incident-edit",
     ),
 
     # ── Unit In-Charge: file post-incident report + attach media ──────────────

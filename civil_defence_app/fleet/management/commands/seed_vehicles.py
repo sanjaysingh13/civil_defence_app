@@ -44,6 +44,7 @@ from pathlib import Path
 from django.core.management.base import BaseCommand
 
 from civil_defence_app.fleet.models import Vehicle, VehicleStatus, VehicleType
+from civil_defence_app.personnel.district_maps import UNIT_NAME_MAP
 from civil_defence_app.personnel.models import Unit
 
 
@@ -56,52 +57,6 @@ from civil_defence_app.personnel.models import Unit
 # ─────────────────────────────────────────────────────────────────────────────
 
 DEFAULT_DOCX_PATH = Path(__file__).resolve().parents[5] / "CDRV Details.docx"
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# UNIT NAME MAP
-#
-# Key   = district name as it appears in the "Allotted District" column of the
-#         Word table (strip-normalised to single spaces before lookup).
-# Value = canonical unit name stored in the DB.
-#         None → skip this row entirely (used for Kolkata and future unknowns).
-#
-# Rules:
-#   • "Cooch Bihar" in the docx is "Cooch Behar" / "COOCHBEHAR" in the DB.
-#   • "Bardhaman" districts are stored under the older "Burdwan" spelling.
-#   • "KALIMPOLNG" — DB has this typo; we preserve it rather than fix it so
-#     this command doesn't break if someone else also queries by that name.
-#   • Kolkata → None: 8 vehicles listed under a single row, but 3 separate DB
-#     units (CSA, NSA, SSA) — cannot be split automatically.
-# ─────────────────────────────────────────────────────────────────────────────
-
-UNIT_NAME_MAP: dict[str, str | None] = {
-    "Alipurduar":       "ALIPURDUAR",
-    "Bankura":          "BANKURA",
-    "Birbhum":          "BIRBHUM",
-    "Cooch Bihar":      "COOCHBEHAR",       # docx spelling differs from DB
-    "Dakshin Dinajpur": "DAKSHIN DINAJPUR",
-    "Darjeeling":       "DARJEELING",
-    "Hooghly":          "HOOGHLY",
-    "Howrah":           "HOWRAH",
-    "Jalpaiguri":       "JALPAIGURI",
-    "Jhargram":         "JHARGRAM",
-    "Kalimpong":        "KALIMPOLNG",        # DB has this typo — preserve it
-    "Malda":            "MALDA",
-    "Murshidabad":      "MURSHIDABAD",
-    "Nadia":            "NADIA",
-    "North 24 Pgs":     "NORTH24 PGS",
-    "Paschim Bardhaman":"PASCHIM BURDWAN",   # Bardhaman = Burdwan (older spelling)
-    "Paschim Medinipur":"PASCHIM MEDINIPUR",
-    "Purba Bardhaman":  "PURBA BURDWAN",
-    "Purba Medinipur":  "PURBA MEDINIPUR",   # created by seed_equipment if not present
-    "Purulia":          "PURULIA",           # created by seed_equipment if not present
-    "South 24 Pgs":     "SOUTH24 PGS",
-    "Uttar Dinajpur":   "UTTAR DINAJ PUR",
-    # Kolkata → None: a single docx row covers 3 DB units (CSA/NSA/SSA).
-    # Cannot be split automatically; skipped with a warning.
-    "Kolkata":          None,
-}
 
 
 # ─────────────────────────────────────────────────────────────────────────────

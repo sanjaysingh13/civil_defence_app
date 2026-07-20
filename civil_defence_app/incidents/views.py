@@ -12,6 +12,7 @@ Four views cover the complete incident lifecycle:
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.mixins import UserPassesTestMixin
+from django.shortcuts import get_object_or_404
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
@@ -24,6 +25,7 @@ from civil_defence_app.equipment.models import IncidentEquipment
 from civil_defence_app.fleet.models import IncidentVehicle
 
 from .forms import IncidentDispatchForm
+from .forms import IncidentEditForm
 from .forms import IncidentMediaUploadForm
 from .forms import IncidentReportForm
 from .models import Incident
@@ -171,9 +173,11 @@ class IncidentDetailView(LoginRequiredMixin, DetailView):
         # "File Report" button only when the logged-in user owns the incident.
         user = self.request.user
         incident = self.object
-        context["can_report"] = user.is_superuser or (
+        owns_incident = user.is_superuser or (
             getattr(user, "is_unit_in_charge", False) and user.unit == incident.unit
         )
+        context["can_report"] = owns_incident
+        context["can_edit"] = owns_incident and incident.status != IncidentStatus.CLOSED
         return context
 
 
@@ -273,6 +277,123 @@ class IncidentDispatchView(UnitInChargeRequiredMixin, LoginRequiredMixin, View):
         )
         return redirect(
             reverse("incidents:incident-detail", kwargs={"pk": incident.pk})
+        )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# INCIDENT EDIT VIEW
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class IncidentEditView(UnitInChargeRequiredMixin, LoginRequiredMixin, View):
+    """
+    Unit In-Charge updates an open incident and may dispatch extra resources.
+
+    GET  → pre-filled edit form showing current incident data plus pick-lists
+           for *additional* volunteers / equipment / vehicles
+    POST → save changed incident fields; append new assignment / allocation rows
+
+    Closed incidents cannot be edited here — use the report page for narrative
+    updates after closure.
+    """
+
+    template_name = "incidents/incident_dispatch.html"
+
+    def _incident_queryset(self):
+        user = self.request.user
+        qs = Incident.objects.select_related("unit").prefetch_related(
+            "assignments__volunteer",
+            "equipment_allocations__equipment",
+            "vehicle_allocations__vehicle",
+        )
+        if not user.is_superuser:
+            qs = qs.filter(unit=user.unit)
+        return qs
+
+    def _get_incident(self, pk: int) -> Incident:
+        return get_object_or_404(self._incident_queryset(), pk=pk)
+
+    def _get_form(self, incident: Incident, data=None):
+        return IncidentEditForm(
+            data=data,
+            instance=incident,
+            incident=incident,
+            unit=self.request.user.unit,
+        )
+
+    def get(self, request, pk, *args, **kwargs):
+        from django.shortcuts import render
+
+        incident = self._get_incident(pk)
+        if incident.status == IncidentStatus.CLOSED:
+            messages.error(request, "Closed incidents cannot be edited.")
+            return redirect(
+                reverse("incidents:incident-detail", kwargs={"pk": incident.pk}),
+            )
+        return render(
+            request,
+            self.template_name,
+            {
+                "form": self._get_form(incident),
+                "incident": incident,
+                "is_edit": True,
+            },
+        )
+
+    def post(self, request, pk, *args, **kwargs):
+        from django.db import transaction
+        from django.shortcuts import render
+
+        incident = self._get_incident(pk)
+        if incident.status == IncidentStatus.CLOSED:
+            messages.error(request, "Closed incidents cannot be edited.")
+            return redirect(
+                reverse("incidents:incident-detail", kwargs={"pk": incident.pk}),
+            )
+
+        form = self._get_form(incident, data=request.POST)
+        if not form.is_valid():
+            return render(
+                request,
+                self.template_name,
+                {
+                    "form": form,
+                    "incident": incident,
+                    "is_edit": True,
+                },
+            )
+
+        with transaction.atomic():
+            incident = form.save()
+
+            for volunteer, role in form.cleaned_data["dispatch_assignments"]:
+                IncidentAssignment.objects.create(
+                    incident=incident,
+                    volunteer=volunteer,
+                    role=role,
+                    assigned_by=request.user,
+                )
+
+            for equipment in form.cleaned_data.get("equipment_items", []):
+                IncidentEquipment.objects.create(
+                    incident=incident,
+                    equipment=equipment,
+                )
+
+            for vehicle in form.cleaned_data.get("vehicles", []):
+                IncidentVehicle.objects.create(
+                    incident=incident,
+                    vehicle=vehicle,
+                    dispatched_at=timezone.now(),
+                    authorised_by=request.user,
+                )
+
+        messages.success(
+            request,
+            f"Incident {incident.incident_number} updated.",
+        )
+        return redirect(
+            reverse("incidents:incident-detail", kwargs={"pk": incident.pk}),
         )
 
 

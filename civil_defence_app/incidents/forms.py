@@ -242,6 +242,33 @@ class IncidentDispatchForm(forms.ModelForm):
             "name"
         )
 
+    def volunteers_for_dispatch_json(self) -> list[dict[str, str]]:
+        """
+        Autocomplete source data as plain dicts (value=PK, label=name).
+
+        Rendered with the ``json_script`` template filter so the volunteer list
+        lives in a ``<script type="application/json">`` block instead of being
+        interpolated inside JavaScript. This keeps HTML/JS formatters (djLint /
+        Prettier) from mangling Django ``{% for %}`` tags wedged into JS array
+        literals.
+        """
+        return [
+            {"value": str(vol.pk), "label": vol.name}
+            for vol in self.volunteers_for_dispatch()
+        ]
+
+    def assignment_role_choices_json(self) -> list[dict[str, str]]:
+        """
+        Per-row role dropdown options as plain dicts (v=value, l=label).
+
+        Rendered via ``json_script`` for the same formatter-safety reason as
+        :meth:`volunteers_for_dispatch_json`.
+        """
+        return [
+            {"v": str(value), "l": str(label)}
+            for value, label in self.assignment_role_choices
+        ]
+
     def posted_dispatch_rows(self) -> list[dict[str, str]]:
         """
         After a failed POST, rebuild assignment rows so the user does not lose
@@ -314,6 +341,133 @@ class IncidentDispatchForm(forms.ModelForm):
                 parsed_ids.append(int(pk_str))
             except (TypeError, ValueError) as exc:
                 raise ValidationError(_("Invalid volunteer selection.")) from exc
+
+        allowed_volunteers = {
+            v.pk: v
+            for v in Volunteer.objects.filter(
+                unit=self._unit,
+                is_active=True,
+                pk__in=parsed_ids,
+            )
+        }
+
+        pairs: list[tuple[Volunteer, str]] = []
+        for pk, role in zip(parsed_ids, raw_roles, strict=True):
+            volunteer = allowed_volunteers.get(pk)
+            if volunteer is None:
+                raise ValidationError(
+                    _("Unknown or inactive volunteer selected for this unit."),
+                )
+            if role not in valid_roles:
+                raise ValidationError(_("Invalid role selection."))
+            pairs.append((volunteer, role))
+
+        cleaned_data["dispatch_assignments"] = pairs
+        return cleaned_data
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# INCIDENT EDIT FORM
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class IncidentEditForm(IncidentDispatchForm):
+    """
+    Update an existing open incident and optionally dispatch *additional*
+    volunteers, equipment, and vehicles.
+
+    Typical use case: a flood response runs into day two and the Unit
+    In-Charge needs to update the situation description and send more people
+    without creating a duplicate incident record.
+
+    Differences from IncidentDispatchForm:
+      - Bound to an existing Incident instance (ModelForm update, not create).
+      - New volunteer assignments are optional — the UIC may only edit text fields.
+      - Volunteers / equipment / vehicles already linked to the incident are
+        excluded from the pick-lists so duplicates cannot be added.
+    """
+
+    def __init__(self, *args, incident=None, unit=None, **kwargs):
+        self._incident = incident
+        super().__init__(*args, unit=unit, **kwargs)
+
+        if self.instance and self.instance.pk:
+            if self.instance.start_time and not self.data:
+                self.initial["start_time"] = self.instance.start_time.strftime(
+                    "%Y-%m-%dT%H:%M",
+                )
+        elif not self.initial.get("start_time"):
+            self.initial["start_time"] = timezone.now().strftime("%Y-%m-%dT%H:%M")
+
+        if unit and incident:
+            existing_equip_ids = incident.equipment_allocations.values_list(
+                "equipment_id",
+                flat=True,
+            )
+            self.fields["equipment_items"].queryset = self.fields[
+                "equipment_items"
+            ].queryset.exclude(pk__in=existing_equip_ids)
+
+            existing_vehicle_ids = incident.vehicle_allocations.values_list(
+                "vehicle_id",
+                flat=True,
+            )
+            self.fields["vehicles"].queryset = self.fields["vehicles"].queryset.exclude(
+                pk__in=existing_vehicle_ids,
+            )
+
+        self.fields["equipment_items"].label = _("Additional Equipment (optional)")
+        self.fields["vehicles"].label = _("Additional Vehicles (optional)")
+
+    def volunteers_for_dispatch(self):
+        qs = super().volunteers_for_dispatch()
+        if self._incident:
+            assigned_ids = self._incident.assignments.values_list(
+                "volunteer_id",
+                flat=True,
+            )
+            qs = qs.exclude(pk__in=assigned_ids)
+        return qs
+
+    def clean(self):
+        cleaned_data = super(IncidentDispatchForm, self).clean()
+
+        if self._unit is None:
+            raise ValidationError(_("Cannot validate dispatch without a unit context."))
+
+        raw_ids = _multi_value_list(self.data, "assignment_volunteer")
+        raw_roles = _multi_value_list(self.data, "assignment_role")
+
+        if len(raw_ids) != len(raw_roles):
+            raise ValidationError(
+                _("Each dispatched volunteer must have exactly one role selected."),
+            )
+
+        if len(raw_ids) != len(set(raw_ids)):
+            raise ValidationError(_("The same volunteer cannot be added twice."))
+
+        if not raw_ids:
+            cleaned_data["dispatch_assignments"] = []
+            return cleaned_data
+
+        valid_roles = {choice for choice, _label in IncidentAssignmentRole.choices}
+
+        parsed_ids: list[int] = []
+        for pk_str in raw_ids:
+            try:
+                parsed_ids.append(int(pk_str))
+            except (TypeError, ValueError) as exc:
+                raise ValidationError(_("Invalid volunteer selection.")) from exc
+
+        if self._incident:
+            already_assigned = set(
+                self._incident.assignments.values_list("volunteer_id", flat=True),
+            )
+            overlap = already_assigned.intersection(parsed_ids)
+            if overlap:
+                raise ValidationError(
+                    _("One or more selected volunteers are already assigned to this incident."),
+                )
 
         allowed_volunteers = {
             v.pk: v

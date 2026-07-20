@@ -18,6 +18,8 @@ Media files (photos, videos) are handled by Django's FileField / ImageField
 and stored under MEDIA_ROOT/incident_media/.
 """
 
+from pathlib import PurePosixPath
+
 from django.conf import settings
 from django.db import models
 from django.utils.translation import gettext_lazy as _
@@ -266,6 +268,14 @@ def incident_media_path(instance: "IncidentMedia", filename: str) -> str:
 class IncidentMedia(TimeStampedModel):
     """A photo or video file attached to an Incident."""
 
+    IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".gif", ".webp"})
+    VIDEO_EXTENSIONS = frozenset({".mp4", ".webm", ".mov"})
+    VIDEO_MIME_TYPES = {
+        ".mp4": "video/mp4",
+        ".webm": "video/webm",
+        ".mov": "video/quicktime",
+    }
+
     incident = models.ForeignKey(
         "incidents.Incident",
         verbose_name=_("Incident"),
@@ -297,6 +307,22 @@ class IncidentMedia(TimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.incident.title} — {self.file.name}"
+
+    @property
+    def file_extension(self) -> str:
+        return PurePosixPath(self.file.name).suffix.lower()
+
+    @property
+    def is_image(self) -> bool:
+        return self.file_extension in self.IMAGE_EXTENSIONS
+
+    @property
+    def is_video(self) -> bool:
+        return self.file_extension in self.VIDEO_EXTENSIONS
+
+    @property
+    def video_mime_type(self) -> str:
+        return self.VIDEO_MIME_TYPES.get(self.file_extension, "video/mp4")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

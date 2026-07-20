@@ -165,3 +165,20 @@ class TestIncidentStr:
         """
         incident = Incident(title="Test", status=IncidentStatus.OPEN)
         assert "—" in str(incident)
+
+
+class TestIncidentMedia:
+    def test_image_extension_detected(self):
+        from civil_defence_app.incidents.models import IncidentMedia
+
+        media = IncidentMedia(file="incident_media/1/scene.JPG")
+        assert media.is_image is True
+        assert media.is_video is False
+
+    def test_video_extension_detected(self):
+        from civil_defence_app.incidents.models import IncidentMedia
+
+        media = IncidentMedia(file="incident_media/1/clip.mp4")
+        assert media.is_video is True
+        assert media.is_image is False
+        assert media.video_mime_type == "video/mp4"

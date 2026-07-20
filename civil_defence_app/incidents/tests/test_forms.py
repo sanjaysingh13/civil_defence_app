@@ -16,6 +16,7 @@ from __future__ import annotations
 import pytest
 
 from civil_defence_app.incidents.forms import IncidentDispatchForm
+from civil_defence_app.incidents.forms import IncidentEditForm
 from civil_defence_app.incidents.forms import IncidentReportForm
 from civil_defence_app.incidents.models import IncidentAssignmentRole
 from civil_defence_app.incidents.models import IncidentStatus
@@ -221,3 +222,57 @@ class TestIncidentReportForm:
         }
         form = IncidentReportForm(data=data, instance=incident)
         assert form.is_valid(), form.errors
+
+
+class TestIncidentEditForm:
+    """Tests for IncidentEditForm — update open incident + optional extra dispatch."""
+
+    def test_volunteers_optional_on_edit(self):
+        unit = UnitFactory.create()
+        incident = IncidentFactory.create(unit=unit)
+        data = {
+            "title": "Updated title",
+            "incident_type": "FLOOD",
+            "assignment_volunteer": [],
+            "assignment_role": [],
+        }
+        form = IncidentEditForm(data=data, instance=incident, incident=incident, unit=unit)
+        assert form.is_valid(), form.errors
+
+    def test_excludes_already_assigned_volunteers_from_queryset(self):
+        unit = UnitFactory.create()
+        incident = IncidentFactory.create(unit=unit)
+        assigned = VolunteerFactory.create(unit=unit)
+        available = VolunteerFactory.create(unit=unit)
+        from civil_defence_app.incidents.models import IncidentAssignment
+
+        IncidentAssignment.objects.create(
+            incident=incident,
+            volunteer=assigned,
+            role=IncidentAssignmentRole.FIREFIGHTER,
+        )
+        form = IncidentEditForm(instance=incident, incident=incident, unit=unit)
+        volunteer_pks = set(form.volunteers_for_dispatch().values_list("pk", flat=True))
+        assert assigned.pk not in volunteer_pks
+        assert available.pk in volunteer_pks
+
+    def test_rejects_already_assigned_volunteer_in_post(self):
+        unit = UnitFactory.create()
+        incident = IncidentFactory.create(unit=unit)
+        assigned = VolunteerFactory.create(unit=unit)
+        from civil_defence_app.incidents.models import IncidentAssignment
+
+        IncidentAssignment.objects.create(
+            incident=incident,
+            volunteer=assigned,
+            role=IncidentAssignmentRole.FIREFIGHTER,
+        )
+        data = {
+            "title": incident.title,
+            "incident_type": incident.incident_type,
+            "assignment_volunteer": [str(assigned.pk)],
+            "assignment_role": [IncidentAssignmentRole.DRIVER],
+        }
+        form = IncidentEditForm(data=data, instance=incident, incident=incident, unit=unit)
+        assert not form.is_valid()
+        assert "__all__" in form.errors

@@ -4,6 +4,37 @@
   {{ incident.incident_number|default:incident.title }} — Civil Defence
 {% endblock title %}
 {% block nav_incidents_active %}active{% endblock %}
+{% block css %}
+  {{ block.super }}
+  <style>
+    .incident-media-carousel .incident-media-frame {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 320px;
+      max-height: 70vh;
+      background: #111;
+    }
+
+    .incident-media-carousel .incident-media-slide {
+      display: block;
+      width: 100%;
+      max-height: 70vh;
+      object-fit: contain;
+      margin: 0 auto;
+      background: #111;
+    }
+
+    .incident-media-carousel .carousel-control-prev,
+    .incident-media-carousel .carousel-control-next {
+      width: 8%;
+    }
+
+    .incident-media-carousel .carousel-indicators {
+      margin-bottom: 0.5rem;
+    }
+  </style>
+{% endblock css %}
 {% block content %}
   <div class="container-fluid py-4">
     <div class="d-flex align-items-start justify-content-between mb-3 flex-wrap gap-2">
@@ -18,6 +49,10 @@
           <span class="badge bg-dark fs-6 px-3 py-2">Closed</span>
         {% else %}
           <span class="badge bg-warning text-dark fs-6 px-3 py-2">{{ incident.get_status_display }}</span>
+        {% endif %}
+        {% if can_edit %}
+          <a href="{% url 'incidents:incident-edit' incident.pk %}"
+             class="btn btn-primary btn-sm">&#x270F; Edit Incident</a>
         {% endif %}
         {% if can_report and incident.status != "CLOSED" %}
           <a href="{% url 'incidents:incident-report' incident.pk %}"
@@ -252,34 +287,100 @@
       </div>
     {% endif %}
     {% if incident.media_files.all %}
-      <div class="card shadow-sm mb-3">
-        <div class="card-header fw-semibold">&#x1F4F7; Attached Media</div>
-        <div class="card-body">
-          <div class="row g-3">
-            {% for media in incident.media_files.all %}
-              <div class="col-6 col-md-3 col-lg-2">
-                {% with media.file.name|lower as fname %}
-                  {% if ".jpg" in fname or ".jpeg" in fname or ".png" in fname or ".gif" in fname %}
-                    <img src="{{ media.file.url }}"
-                         class="img-fluid rounded border"
-                         alt="{{ media.caption|default:'Incident photo' }}"
-                         style="object-fit: cover;
-                                height: 120px;
-                                width: 100%" />
-                  {% else %}
-                    <a href="{{ media.file.url }}"
-                       target="_blank"
-                       class="btn btn-outline-secondary btn-sm w-100 text-truncate">
-                      &#x1F4CE; {{ media.file.name|slice:"-30:" }}
-                    </a>
-                  {% endif %}
-                {% endwith %}
-                {% if media.caption %}<p class="small text-muted mt-1 mb-0 text-truncate">{{ media.caption }}</p>{% endif %}
+      {% with media_list=incident.media_files.all %}
+        <div class="card shadow-sm mb-3">
+          <div class="card-header fw-semibold d-flex justify-content-between align-items-center">
+            <span>&#x1F4F7; Attached Media</span>
+            <span class="badge bg-secondary">{{ media_list|length }}</span>
+          </div>
+          <div class="card-body">
+            <div id="incidentMediaCarousel"
+                 class="carousel slide incident-media-carousel"
+                 data-bs-interval="false">
+              {% if media_list|length > 1 %}
+                <div class="carousel-indicators">
+                  {% for media in media_list %}
+                    <button type="button"
+                            data-bs-target="#incidentMediaCarousel"
+                            data-bs-slide-to="{{ forloop.counter0 }}"
+                            {% if forloop.first %}class="active" aria-current="true"{% endif %}
+                            aria-label="Slide {{ forloop.counter }} of {{ media_list|length }}"></button>
+                  {% endfor %}
+                </div>
+              {% endif %}
+              <div class="carousel-inner rounded border bg-dark">
+                {% for media in media_list %}
+                  <div class="carousel-item {% if forloop.first %}active{% endif %}">
+                    <div class="incident-media-frame">
+                      {% if media.is_image %}
+                        <img src="{{ media.file.url }}"
+                             class="incident-media-slide"
+                             alt="{{ media.caption|default:'Incident photo' }}" />
+                      {% elif media.is_video %}
+                        <video class="incident-media-slide"
+                               controls
+                               playsinline
+                               preload="metadata"
+                               aria-label="{{ media.caption|default:'Incident video' }}">
+                          <source src="{{ media.file.url }}" type="{{ media.video_mime_type }}" />
+                          <a href="{{ media.file.url }}" target="_blank" rel="noopener">Download video</a>
+                        </video>
+                      {% else %}
+                        <div class="incident-media-fallback text-center text-white p-4">
+                          <p class="mb-2">Preview not available for this file type.</p>
+                          <a href="{{ media.file.url }}"
+                             target="_blank"
+                             rel="noopener"
+                             class="btn btn-outline-light btn-sm">&#x1F4CE; Download file</a>
+                        </div>
+                      {% endif %}
+                    </div>
+                    {% if media.caption %}
+                      <p class="text-center text-muted small mt-2 mb-0 px-2">{{ media.caption }}</p>
+                    {% endif %}
+                  </div>
+                {% endfor %}
               </div>
-            {% endfor %}
+              {% if media_list|length > 1 %}
+                <button class="carousel-control-prev"
+                        type="button"
+                        data-bs-target="#incidentMediaCarousel"
+                        data-bs-slide="prev">
+                  <span class="carousel-control-prev-icon" aria-hidden="true"></span>
+                  <span class="visually-hidden">Previous</span>
+                </button>
+                <button class="carousel-control-next"
+                        type="button"
+                        data-bs-target="#incidentMediaCarousel"
+                        data-bs-slide="next">
+                  <span class="carousel-control-next-icon" aria-hidden="true"></span>
+                  <span class="visually-hidden">Next</span>
+                </button>
+              {% endif %}
+            </div>
+            {% if media_list|length > 1 %}
+              <p class="text-center text-muted small mt-2 mb-0">
+                Use arrows or dots to browse photos and videos. Videos play with native controls.
+              </p>
+            {% endif %}
           </div>
         </div>
-      </div>
+      {% endwith %}
     {% endif %}
   </div>
 {% endblock content %}
+{% block inline_javascript %}
+  <script>
+    (function() {
+      var carouselEl = document.getElementById("incidentMediaCarousel");
+      if (!carouselEl) {
+        return;
+      }
+      carouselEl.addEventListener("slide.bs.carousel", function() {
+        carouselEl.querySelectorAll("video").forEach(function(video) {
+          video.pause();
+        });
+      });
+    })();
+  </script>
+{% endblock inline_javascript %}

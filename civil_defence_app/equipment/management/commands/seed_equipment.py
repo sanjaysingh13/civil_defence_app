@@ -58,6 +58,7 @@ from django.core.management.base import BaseCommand
 from django.utils.text import slugify
 
 from civil_defence_app.equipment.models import Equipment, EquipmentCategory, EquipmentStatus
+from civil_defence_app.personnel.district_maps import UNIT_NAME_MAP
 from civil_defence_app.personnel.models import Unit
 
 
@@ -70,58 +71,6 @@ from civil_defence_app.personnel.models import Unit
 # ─────────────────────────────────────────────────────────────────────────────
 
 DEFAULT_XLSX_PATH = Path(__file__).resolve().parents[5] / "Equipment list.xlsx"
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# UNIT NAME MAP
-#
-# Key   = district name as it appears in column 0 of the Excel sheet.
-# Value = unit name as stored in the DB (from the volunteer import).
-#
-# Rules used to build this map:
-#   • Simple case differences handled programmatically (key.upper()).
-#   • "Bardhaman" vs "Burdwan" — Burdwan is the older colonial spelling still
-#     used in the volunteer register; Bardhaman is the official current name.
-#   • Spacing differences (e.g. "North 24 Pgs" vs "NORTH24 PGS").
-#   • DB typo: KALIMPOLNG (should be Kalimpong) — we map to the existing typo.
-#   • New units (not yet in DB) map to their intended DB name; they will be
-#     created by get_or_create during the run.
-#   • "Kolkata" maps to None → skip (covers 3 DB units: CSA, NSA, SSA).
-#   • "Total" row maps to None → skip (summary row, not a real unit).
-# ─────────────────────────────────────────────────────────────────────────────
-
-UNIT_NAME_MAP: dict[str, str | None] = {
-    "Alipurduar":       "ALIPURDUAR",
-    "Bankura":          "BANKURA",
-    "Birbhum":          "BIRBHUM",
-    "Coochbehar":       "COOCHBEHAR",
-    "Dakshin Dinajpur": "DAKSHIN DINAJPUR",
-    "Darjeeling":       "DARJEELING",
-    "Howrah":           "HOWRAH",
-    "Hooghly":          "HOOGHLY",
-    "Jalpaiguri":       "JALPAIGURI",
-    "Jhargram":         "JHARGRAM",
-    "Kalimpong":        "KALIMPOLNG",        # DB has this typo — preserve it
-    "Malda":            "MALDA",
-    "Murshidabad":      "MURSHIDABAD",
-    "Nadia":            "NADIA",
-    "North 24 Pgs":     "NORTH24 PGS",
-    "Paschim Bardhaman":"PASCHIM BURDWAN",   # Bardhaman = Burdwan (old spelling)
-    "Paschim Medinipur":"PASCHIM MEDINIPUR",
-    "Purba Medinipur":  "PURBA MEDINIPUR",   # will be created (0 volunteers)
-    "Purba Bardhaman":  "PURBA BURDWAN",     # Bardhaman = Burdwan
-    "Purulia":          "PURULIA",           # will be created (0 volunteers)
-    "South 24 Pgs":     "SOUTH24 PGS",
-    "Uttar Dinajpur":   "UTTAR DINAJ PUR",
-    "CCDTI":            "CCDTI",             # training institute — new unit
-    "WBCEF":            "WBCEF",             # new unit
-    "WWCD":             "WWCD",              # new unit
-    # Kolkata → None: single row in the file covers 3 DB units (CSA/NSA/SSA).
-    # Cannot be split automatically; skipped with a warning.
-    "Kolkata":          None,
-    # The bottom row of the sheet is a grand-total summary — not a unit.
-    "Total":            None,
-}
 
 
 # ─────────────────────────────────────────────────────────────────────────────

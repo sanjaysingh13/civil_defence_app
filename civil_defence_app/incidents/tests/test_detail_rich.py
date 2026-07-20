@@ -147,7 +147,30 @@ class TestIncidentDetailRichContent:
         )
         response = _login(uic).get(_detail_url(incident))
         assert response.status_code == 200
-        assert "flood_scene" in response.content.decode()
+        content = response.content.decode()
+        assert "flood_scene" in content
+        assert "incidentMediaCarousel" in content
+
+    def test_media_carousel_renders_video_slide(self, settings, tmp_path):
+        settings.MEDIA_ROOT = str(tmp_path)
+        uic = UICUserFactory.create()
+        incident = IncidentFactory.create(unit=uic.unit)
+        fake_video = SimpleUploadedFile(
+            "response_clip.mp4",
+            b"\x00" * 50,
+            content_type="video/mp4",
+        )
+        IncidentMedia.objects.create(
+            incident=incident,
+            file=fake_video,
+            caption="Day-two footage",
+        )
+        response = _login(uic).get(_detail_url(incident))
+        content = response.content.decode()
+        assert response.status_code == 200
+        assert 'type="video/mp4"' in content
+        assert "response_clip.mp4" in content
+        assert "Day-two footage" in content
 
     def test_closed_incident_shows_closed_badge(self):
         """

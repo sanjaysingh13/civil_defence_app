@@ -360,6 +360,113 @@ class TestIncidentDetailView:
         response = client.get(url)
         assert response.context["can_report"] is False
 
+    def test_can_edit_true_for_owning_uic_on_open_incident(self):
+        uic = UICUserFactory.create()
+        incident = IncidentFactory.create(unit=uic.unit, status=IncidentStatus.OPEN)
+        client = login_client(uic)
+        url = reverse("incidents:incident-detail", kwargs={"pk": incident.pk})
+        response = client.get(url)
+        assert response.context["can_edit"] is True
+
+    def test_can_edit_false_for_closed_incident(self):
+        uic = UICUserFactory.create()
+        incident = IncidentFactory.create(unit=uic.unit, status=IncidentStatus.CLOSED)
+        client = login_client(uic)
+        url = reverse("incidents:incident-detail", kwargs={"pk": incident.pk})
+        response = client.get(url)
+        assert response.context["can_edit"] is False
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# EDIT VIEW
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestIncidentEditView:
+    def test_owning_uic_can_get_edit_form(self):
+        uic = UICUserFactory.create()
+        incident = IncidentFactory.create(unit=uic.unit, status=IncidentStatus.OPEN)
+        client = login_client(uic)
+        url = reverse("incidents:incident-edit", kwargs={"pk": incident.pk})
+        response = client.get(url)
+        assert response.status_code == 200
+        assert response.context["is_edit"] is True
+
+    def test_different_unit_uic_gets_404(self):
+        uic_a = UICUserFactory.create()
+        uic_b = UICUserFactory.create()
+        incident = IncidentFactory.create(unit=uic_a.unit)
+        client = login_client(uic_b)
+        url = reverse("incidents:incident-edit", kwargs={"pk": incident.pk})
+        response = client.get(url)
+        assert response.status_code == 404
+
+    def test_closed_incident_redirects_to_detail(self):
+        uic = UICUserFactory.create()
+        incident = IncidentFactory.create(unit=uic.unit, status=IncidentStatus.CLOSED)
+        client = login_client(uic)
+        url = reverse("incidents:incident-edit", kwargs={"pk": incident.pk})
+        response = client.get(url)
+        assert response.status_code == 302
+        assert str(incident.pk) in response["Location"]
+
+    def test_post_updates_incident_and_adds_assignments(self):
+        uic = UICUserFactory.create()
+        incident = IncidentFactory.create(
+            unit=uic.unit,
+            status=IncidentStatus.OPEN,
+            title="Day one flood",
+        )
+        vol1 = VolunteerFactory.create(unit=uic.unit)
+        vol2 = VolunteerFactory.create(unit=uic.unit)
+        from civil_defence_app.incidents.models import IncidentAssignment
+
+        IncidentAssignment.objects.create(
+            incident=incident,
+            volunteer=vol1,
+            role=IncidentAssignmentRole.FIREFIGHTER,
+        )
+        client = login_client(uic)
+        url = reverse("incidents:incident-edit", kwargs={"pk": incident.pk})
+        response = client.post(
+            url,
+            {
+                "title": "Day two flood — reinforcements sent",
+                "incident_type": "FLOOD",
+                "description": "Water level still rising on day two.",
+                "assignment_volunteer": [str(vol2.pk)],
+                "assignment_role": [IncidentAssignmentRole.RESCUE],
+            },
+        )
+        assert response.status_code == 302
+        incident.refresh_from_db()
+        assert incident.title == "Day two flood — reinforcements sent"
+        assert incident.description == "Water level still rising on day two."
+        assert IncidentAssignment.objects.filter(incident=incident).count() == 2
+        assert IncidentAssignment.objects.filter(
+            incident=incident,
+            volunteer=vol2,
+            role=IncidentAssignmentRole.RESCUE,
+        ).exists()
+
+    def test_post_without_new_volunteers_only_updates_fields(self):
+        uic = UICUserFactory.create()
+        incident = IncidentFactory.create(unit=uic.unit, status=IncidentStatus.OPEN)
+        client = login_client(uic)
+        url = reverse("incidents:incident-edit", kwargs={"pk": incident.pk})
+        response = client.post(
+            url,
+            {
+                "title": "Updated only",
+                "incident_type": incident.incident_type,
+                "assignment_volunteer": [],
+                "assignment_role": [],
+            },
+        )
+        assert response.status_code == 302
+        incident.refresh_from_db()
+        assert incident.title == "Updated only"
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # REPORT VIEW
