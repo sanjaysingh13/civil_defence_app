@@ -589,6 +589,39 @@ class TestOfficeDutyMonthlyUpload:
         assert row.recorded_by == uic
         assert row.days_worked == 8
 
+    def test_uic_cannot_assign_office_duty_for_another_unit(self):
+        """
+        Even if a UIC posts another unit's primary key, the form must pin the
+        upload to their own unit and reject foreign volunteers from the CSV.
+        """
+        unit_own = UnitFactory.create()
+        unit_other = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit_own)
+        foreign_vol = VolunteerFactory.create(
+            unit=unit_other,
+            serial_no="FX1",
+            name="Other Unit Volunteer",
+            is_active=True,
+        )
+        csv_bytes = _csv_bytes_for_volunteers(foreign_vol, days="4")
+        f = SimpleUploadedFile("cross.csv", csv_bytes, content_type="text/csv")
+        r = _login(uic).post(
+            self.upload_url,
+            {
+                "up-year": "2026",
+                "up-month": "4",
+                "up-unit": str(unit_other.pk),
+                "up-csv_file": f,
+            },
+        )
+        assert r.status_code == 302
+        assert VolunteerOfficeDutyMonth.objects.count() == 0
+        assert not OfficeDutyMonthSubmission.objects.filter(
+            unit=unit_other,
+            year=2026,
+            month=4,
+        ).exists()
+
     def test_upload_rejects_wrong_unit_volunteer(self):
         admin = AdminUserFactory.create()
         unit_a = UnitFactory.create()

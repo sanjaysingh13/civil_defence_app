@@ -49,6 +49,9 @@ from .models import Unit
 from .models import Volunteer
 from .office_duty_csv import apply_office_duty_csv_upload
 from .office_duty_csv import build_office_duty_template_csv_bytes
+from .permissions import can_access_office_duty_csv_workflow
+from .permissions import can_create_office_duty
+from .permissions import is_personnel_admin
 from .service_log import build_service_log_rows
 from .service_log import build_year_summary
 
@@ -56,25 +59,21 @@ User = get_user_model()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# OFFICE DUTY PERMISSIONS
+# PERSONNEL ACTION HELPERS (de-roster still allows Django superuser)
 # ─────────────────────────────────────────────────────────────────────────────
 
 
 def is_personnel_admin_user(user) -> bool:
-    """State-level Admin role or Django superuser."""
+    """
+    State Admin role or Django superuser.
+
+    Used for de-roster / reinstate. Office-duty CSV create uses
+    ``permissions.is_personnel_admin`` (ADMIN role only) to match incidents.
+    """
     return bool(
         user.is_authenticated
         and (user.is_superuser or getattr(user, "is_admin_role", False)),
     )
-
-
-def can_access_office_duty_monthly_hub(user) -> bool:
-    """Admins or UICs with an assigned unit may use the CSV office-duty workflow."""
-    if not user.is_authenticated:
-        return False
-    if is_personnel_admin_user(user):
-        return True
-    return bool(getattr(user, "is_unit_in_charge", False) and user.unit_id)
 
 
 def can_deroster_volunteer(user, volunteer) -> bool:
@@ -316,7 +315,7 @@ class OfficeDutyMonthlyHubView(LoginRequiredMixin, UserPassesTestMixin, Template
     template_name = "personnel/office_duty_monthly.html"
 
     def test_func(self) -> bool:
-        return can_access_office_duty_monthly_hub(self.request.user)
+        return can_access_office_duty_csv_workflow(self.request.user)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -334,7 +333,7 @@ class OfficeDutyMonthlyHubView(LoginRequiredMixin, UserPassesTestMixin, Template
             user=self.request.user,
             prefix="up",
         )
-        context["is_personnel_admin"] = is_personnel_admin_user(self.request.user)
+        context["is_personnel_admin"] = is_personnel_admin(self.request.user)
         return context
 
 
@@ -344,7 +343,7 @@ class OfficeDutyMonthlyTemplateDownloadView(
     """GET: validated unit/year/month → CSV attachment."""
 
     def test_func(self) -> bool:
-        return can_access_office_duty_monthly_hub(self.request.user)
+        return can_access_office_duty_csv_workflow(self.request.user)
 
     def get(self, request, *args, **kwargs):
         form = OfficeDutyMonthlySelectorForm(
@@ -353,6 +352,8 @@ class OfficeDutyMonthlyTemplateDownloadView(
         if not form.is_valid():
             return HttpResponseBadRequest("Invalid or incomplete parameters.")
         unit = form.cleaned_data["unit"]
+        if not can_create_office_duty(request.user, unit):
+            raise PermissionDenied
         year = form.cleaned_data["year"]
         month = form.cleaned_data["month"]
         body = build_office_duty_template_csv_bytes(unit, year, month)
@@ -363,12 +364,18 @@ class OfficeDutyMonthlyTemplateDownloadView(
 
 
 class OfficeDutyMonthlyUploadView(LoginRequiredMixin, UserPassesTestMixin, View):
-    """POST: multipart CSV → upsert monthly rows + submission record."""
+    """
+    POST: multipart CSV → upsert monthly rows + submission record.
+
+    There is no separate office-duty update/delete UI; re-upload upserts the
+    same (volunteer, year, month) rows. Authorization is create-only and
+    unit-scoped for UICs.
+    """
 
     http_method_names = ["post"]
 
     def test_func(self) -> bool:
-        return can_access_office_duty_monthly_hub(self.request.user)
+        return can_access_office_duty_csv_workflow(self.request.user)
 
     def post(self, request, *args, **kwargs):
         form = OfficeDutyMonthlyUploadForm(
@@ -383,6 +390,8 @@ class OfficeDutyMonthlyUploadView(LoginRequiredMixin, UserPassesTestMixin, View)
                     messages.error(request, err)
             return redirect("personnel:office-duty-monthly")
         unit = form.cleaned_data["unit"]
+        if not can_create_office_duty(request.user, unit):
+            raise PermissionDenied
         year = form.cleaned_data["year"]
         month = form.cleaned_data["month"]
         upload = form.cleaned_data["csv_file"]
@@ -423,7 +432,7 @@ class OfficeDutyMonthlyStatusView(
     template_name = "personnel/office_duty_status.html"
 
     def test_func(self) -> bool:
-        return is_personnel_admin_user(self.request.user)
+        return is_personnel_admin(self.request.user)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -476,7 +485,7 @@ class OfficeDutyEmailTemplateToUICView(LoginRequiredMixin, UserPassesTestMixin, 
     http_method_names = ["post"]
 
     def test_func(self) -> bool:
-        return is_personnel_admin_user(self.request.user)
+        return is_personnel_admin(self.request.user)
 
     def post(self, request, *args, **kwargs):
         form = OfficeDutyEmailUICForm(request.POST, prefix="em")

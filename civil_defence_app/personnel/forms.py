@@ -8,6 +8,8 @@ from django import forms
 from django.utils.translation import gettext_lazy as _
 
 from civil_defence_app.personnel.models import Unit
+from civil_defence_app.personnel.permissions import can_create_office_duty
+from civil_defence_app.personnel.permissions import is_personnel_admin
 
 
 class OfficeDutyMonthlySelectorForm(forms.Form):
@@ -15,6 +17,7 @@ class OfficeDutyMonthlySelectorForm(forms.Form):
     Shared unit / year / month selectors for CSV download and upload.
 
     Admins must pick a unit; UICs use a hidden field fixed to their unit.
+    Create authorization matches incident dispatch: ADMIN any unit, UIC own unit.
     """
 
     year = forms.IntegerField(
@@ -40,12 +43,8 @@ class OfficeDutyMonthlySelectorForm(forms.Form):
     def __init__(self, *args, user=None, **kwargs):
         self._user = user
         super().__init__(*args, **kwargs)
-        is_admin = bool(
-            user
-            and user.is_authenticated
-            and (user.is_superuser or getattr(user, "is_admin_role", False)),
-        )
-        if is_admin:
+        # Application ADMIN role — not Django is_superuser — unlocks unit choice.
+        if is_personnel_admin(user):
             self.fields["unit"].queryset = Unit.objects.order_by("name")
             self.fields["unit"].required = True
         else:
@@ -56,14 +55,19 @@ class OfficeDutyMonthlySelectorForm(forms.Form):
         data = super().clean()
         if not self._user or not self._user.is_authenticated:
             return data
-        is_admin = self._user.is_superuser or getattr(
-            self._user, "is_admin_role", False
-        )
-        if not is_admin:
-            u = getattr(self._user, "unit", None)
-            if not u:
+        if is_personnel_admin(self._user):
+            unit = data.get("unit")
+        else:
+            # Force UIC uploads to their account unit so a forged POST cannot
+            # create office-duty rows for another district.
+            unit = getattr(self._user, "unit", None)
+            if not unit:
                 raise forms.ValidationError("Your account has no unit assigned.")
-            data["unit"] = u
+            data["unit"] = unit
+        if unit is not None and not can_create_office_duty(self._user, unit):
+            raise forms.ValidationError(
+                "You may only assign office duty for your own unit.",
+            )
         return data
 
 
@@ -73,7 +77,7 @@ class OfficeDutyMonthlyUploadForm(OfficeDutyMonthlySelectorForm):
     csv_file = forms.FileField(
         label="Filled CSV file",
         widget=forms.ClearableFileInput(
-            attrs={"class": "form-control", "accept": ".csv,text/csv"}
+            attrs={"class": "form-control", "accept": ".csv,text/csv"},
         ),
     )
 
