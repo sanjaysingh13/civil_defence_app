@@ -4,13 +4,31 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.admin.sites import AdminSite
+from django.contrib.auth import get_user_model
+from django.test import RequestFactory
 
+from civil_defence_app.incidents.tests.factories import VolunteerFactory
+from civil_defence_app.training.admin import ATTENDANCE_INLINE_MAX
 from civil_defence_app.training.admin import TrainingAdmin
+from civil_defence_app.training.admin import TrainingAttendanceAdmin
+from civil_defence_app.training.admin import TrainingInstanceAdmin
 from civil_defence_app.training.models import Training
+from civil_defence_app.training.models import TrainingAttendance
+from civil_defence_app.training.models import TrainingInstance
 from civil_defence_app.training.tests.factories import TrainingFactory
 from civil_defence_app.training.tests.factories import TrainingInstanceFactory
 
 pytestmark = pytest.mark.django_db
+
+
+def _admin_request(method="get", path="/admin/"):
+    request = getattr(RequestFactory(), method)(path)
+    request.user = get_user_model().objects.create_superuser(
+        username="admin",
+        email="admin@example.com",
+        password="password",
+    )
+    return request
 
 
 def test_training_admin_instance_count():
@@ -20,3 +38,52 @@ def test_training_admin_instance_count():
     TrainingInstanceFactory.create(training=training)
     ma = TrainingAdmin(Training, AdminSite())
     assert ma.instance_count(training) == 2
+
+
+def test_training_instance_admin_hides_inline_for_large_batches():
+    """Large attendance lists use linked admin pages instead of tabular inlines."""
+    instance = TrainingInstanceFactory.create()
+    request = _admin_request()
+    admin_obj = TrainingInstanceAdmin(TrainingInstance, AdminSite())
+
+    for _ in range(ATTENDANCE_INLINE_MAX):
+        TrainingAttendance.objects.create(
+            volunteer=VolunteerFactory.create(),
+            training_instance=instance,
+        )
+
+    assert admin_obj.get_inline_instances(request, instance) == []
+
+    links = admin_obj.attendance_admin_links(instance)
+    assert "View 150 attendees" in links
+    assert "Add attendee" in links
+    assert f"training_instance__id__exact={instance.pk}" in links
+    assert f"training_instance={instance.pk}" in links
+
+
+def test_training_instance_admin_keeps_inline_for_small_batches():
+    instance = TrainingInstanceFactory.create()
+    request = _admin_request()
+    admin_obj = TrainingInstanceAdmin(TrainingInstance, AdminSite())
+
+    TrainingAttendance.objects.create(
+        volunteer=VolunteerFactory.create(),
+        training_instance=instance,
+    )
+
+    assert len(admin_obj.get_inline_instances(request, instance)) == 1
+    assert "attendance_admin_links" not in admin_obj.get_readonly_fields(
+        request, instance
+    )
+
+
+def test_training_attendance_admin_prefills_training_instance():
+    instance = TrainingInstanceFactory.create()
+    request = RequestFactory().get(
+        f"/admin/training/trainingattendance/add/?training_instance={instance.pk}"
+    )
+    admin_obj = TrainingAttendanceAdmin(TrainingAttendance, AdminSite())
+
+    assert admin_obj.get_changeform_initial_data(request) == {
+        "training_instance": str(instance.pk),
+    }

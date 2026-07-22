@@ -445,13 +445,19 @@ class VolunteerOfficeDutyMonth(TimeStampedModel):
     year = models.PositiveSmallIntegerField(_("Year"))
     month = models.PositiveSmallIntegerField(_("Month"))
     days_worked = models.PositiveSmallIntegerField(_("Days worked in office"))
+    # Stores the UIC or HQ Admin who uploaded the CSV that assigned this
+    # office-duty month. Displayed as "Assigned by" on the volunteer service
+    # log, matching IncidentAssignment.assigned_by for wage accountability.
     recorded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        verbose_name=_("Recorded By"),
+        verbose_name=_("Assigned By"),
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="recorded_office_duty_months",
+        help_text=_(
+            "Unit In-Charge or Admin who assigned this office duty via CSV upload.",
+        ),
     )
 
     class Meta:

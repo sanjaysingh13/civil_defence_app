@@ -129,13 +129,15 @@
                         <li>
                           <a class="dropdown-item" href="{% url 'incidents:incident-list' %}">All Incidents</a>
                         </li>
-                        <li>
-                          <hr class="dropdown-divider" />
-                        </li>
-                        <li>
-                          <a class="dropdown-item text-danger fw-semibold"
-                             href="{% url 'incidents:incident-dispatch' %}">Log Incident</a>
-                        </li>
+                        {% if request.user.is_admin_role %}
+                          <li>
+                            <hr class="dropdown-divider" />
+                          </li>
+                          <li>
+                            <a class="dropdown-item text-danger fw-semibold"
+                               href="{% url 'incidents:incident-dispatch' %}">Log Incident</a>
+                          </li>
+                        {% endif %}
                       </ul>
                     </li>
                     <li class="nav-item dropdown">

@@ -44,7 +44,11 @@
           </small>
         {% else %}
           <h2 class="mb-0 fw-bold text-danger">&#x1F6A8; Log Incident &amp; Dispatch</h2>
-          <small class="text-muted">Unit: <strong>{{ request.user.unit.name }}</strong></small>
+          {% if can_select_unit %}
+            <small class="text-muted">Choose the owning unit below before dispatching resources.</small>
+          {% else %}
+            <small class="text-muted">Unit: <strong>{{ request.user.unit.name }}</strong></small>
+          {% endif %}
         {% endif %}
       </div>
       <nav aria-label="breadcrumb">
@@ -111,6 +115,22 @@
           <div class="card shadow-sm h-100">
             <div class="card-header bg-danger text-white fw-semibold">Incident Details</div>
             <div class="card-body">
+              {% if can_select_unit and not is_edit %}
+                {# Admins select a unit first so all resource choices remain scoped to one district. #}
+                <div class="mb-3">
+                  <label for="{{ form.unit.id_for_label }}"
+                         class="form-label fw-semibold">
+                    {{ form.unit.label }} <span class="text-danger">*</span>
+                  </label>
+                  {{ form.unit }}
+                  <div class="form-text">Selecting a unit reloads its responders, equipment, and vehicles.</div>
+                  {% if form.unit.errors %}
+                    <div class="invalid-feedback d-block">
+                      {% for e in form.unit.errors %}{{ e }}{% endfor %}
+                    </div>
+                  {% endif %}
+                </div>
+              {% endif %}
               <div class="mb-3">
                 <label for="{{ form.title.id_for_label }}" class="form-label fw-semibold">
                   {{ form.title.label }} <span class="text-danger">*</span>
@@ -274,6 +294,22 @@
   {{ form.assignment_role_choices_json|json_script:"id-dispatch-roles" }}
   <script>
     (function() {
+      /*
+       * Admins establish the owning unit before selecting resources. Reloading
+       * with a GET lets Django rebuild every queryset for that single unit.
+       */
+      var unitSelect = document.getElementById("id_unit");
+      if (unitSelect) {
+        unitSelect.addEventListener("change", function() {
+          if (unitSelect.value) {
+            window.location.assign(
+              "{% url 'incidents:incident-dispatch' %}?unit=" +
+              encodeURIComponent(unitSelect.value)
+            );
+          }
+        });
+      }
+
       /*
        * Incident dispatch: autocomplete + one row per volunteer (hidden PK + role &lt;select&gt;).
        * Waits for window "load" so deferred jQuery / jQuery UI from the head are available.

@@ -203,10 +203,13 @@ class VolunteerDetailView(LoginRequiredMixin, DetailView):
     template_name = "personnel/volunteer_detail.html"
 
     def get_queryset(self):
+        # Prefetch the assigners so the deployment log can show who authorized
+        # each duty without N+1 queries (incident UIC/Admin or CSV uploader).
         return Volunteer.objects.select_related("unit").prefetch_related(
             "training_attendances__training_instance__training",
             "incident_assignments__incident",
-            "office_duty_months",
+            "incident_assignments__assigned_by",
+            "office_duty_months__recorded_by",
         )
 
     def get_context_data(self, **kwargs):

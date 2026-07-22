@@ -303,6 +303,8 @@ side-by-side on wider screens.
                       <th scope="col">Type</th>
                       <th scope="col">Reference</th>
                       <th scope="col">Period</th>
+                      {# Same accountability column as incident dispatch: UIC or HQ Admin. #}
+                      <th scope="col">Assigned by</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -331,6 +333,13 @@ side-by-side on wider screens.
                             <span class="text-warning">Ongoing</span>
                           {% endif %}
                         </td>
+                        <td class="small">
+                          {% if row.assigned_by_display %}
+                            {{ row.assigned_by_display }}
+                          {% else %}
+                            —
+                          {% endif %}
+                        </td>
                       </tr>
                     {% endfor %}
                   </tbody>
@@ -344,7 +353,8 @@ side-by-side on wider screens.
               <p class="small text-muted mb-0">
                 New office duty is recorded per calendar month via
                 <a href="{% url 'personnel:office-duty-monthly' %}">Office duty (CSV)</a>
-                for this volunteer&apos;s unit.
+                for this volunteer&apos;s unit. The Unit In-Charge or Admin who
+                uploads the CSV is stored as the assigner for wage accountability.
               </p>
             {% endif %}
           </div>

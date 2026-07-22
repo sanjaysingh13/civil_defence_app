@@ -12,10 +12,14 @@ Four views cover the complete incident lifecycle:
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.mixins import UserPassesTestMixin
+from django.core.exceptions import PermissionDenied
 from django.shortcuts import get_object_or_404
 from django.shortcuts import redirect
 from django.urls import reverse
+from django.urls import reverse_lazy
 from django.utils import timezone
+from django.views.generic import CreateView
+from django.views.generic import DeleteView
 from django.views.generic import DetailView
 from django.views.generic import ListView
 from django.views.generic import UpdateView
@@ -26,20 +30,29 @@ from civil_defence_app.fleet.models import IncidentVehicle
 
 from .forms import IncidentDispatchForm
 from .forms import IncidentEditForm
+from .forms import IncidentLogForm
 from .forms import IncidentMediaUploadForm
 from .forms import IncidentReportForm
 from .models import Incident
 from .models import IncidentAssignment
+from .models import IncidentLog
 from .models import IncidentMedia
 from .models import IncidentStatus
 from .models import IncidentType
+from .permissions import can_change_incident
+from .permissions import can_change_incident_log
+from .permissions import can_create_incident
+from .permissions import can_create_incident_log
+from .permissions import can_delete_incident
+from .permissions import can_delete_incident_log
+from .permissions import is_incident_admin
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PERMISSION MIXIN
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-class UnitInChargeRequiredMixin(UserPassesTestMixin):
+class IncidentCreateRequiredMixin(UserPassesTestMixin):
     """
     Restricts a view to users with the UNIT_IN_CHARGE role who also have a
     unit assigned.  Django superusers bypass this check.
@@ -57,9 +70,9 @@ class UnitInChargeRequiredMixin(UserPassesTestMixin):
 
     def test_func(self) -> bool:
         user = self.request.user
-        if user.is_superuser:
-            return True
-        return getattr(user, "role", None) == "UNIT_IN_CHARGE" and user.unit is not None
+        return is_incident_admin(user) or (
+            getattr(user, "is_unit_in_charge", False) and user.unit_id is not None
+        )
 
     def handle_no_permission(self):
         """
@@ -70,7 +83,8 @@ class UnitInChargeRequiredMixin(UserPassesTestMixin):
         if self.request.user.is_authenticated:
             messages.error(
                 self.request,
-                "You must be a Unit In-Charge with an assigned unit to perform this action.",
+                "You must be an Admin or a Unit In-Charge with an assigned unit "
+                "to perform this action.",
             )
             return redirect("incidents:incident-list")
         # Not logged in → go to login page (standard behaviour)
@@ -173,11 +187,15 @@ class IncidentDetailView(LoginRequiredMixin, DetailView):
         # "File Report" button only when the logged-in user owns the incident.
         user = self.request.user
         incident = self.object
-        owns_incident = user.is_superuser or (
-            getattr(user, "is_unit_in_charge", False) and user.unit == incident.unit
-        )
-        context["can_report"] = owns_incident
-        context["can_edit"] = owns_incident and incident.status != IncidentStatus.CLOSED
+        context["can_report"] = can_change_incident(user, incident)
+        context["can_edit"] = can_change_incident(user, incident)
+        context["can_delete"] = can_delete_incident(user, incident)
+        context["can_add_log"] = can_create_incident_log(user, incident)
+        context["editable_log_ids"] = [
+            entry.pk
+            for entry in incident.log_entries.all()
+            if can_change_incident_log(user, entry)
+        ]
         return context
 
 
@@ -186,7 +204,7 @@ class IncidentDetailView(LoginRequiredMixin, DetailView):
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-class IncidentDispatchView(UnitInChargeRequiredMixin, LoginRequiredMixin, View):
+class IncidentDispatchView(IncidentCreateRequiredMixin, LoginRequiredMixin, View):
     """
     Unit In-Charge logs a new incoming call and dispatches resources.
 
@@ -207,18 +225,52 @@ class IncidentDispatchView(UnitInChargeRequiredMixin, LoginRequiredMixin, View):
 
     template_name = "incidents/incident_dispatch.html"
 
+    def _selected_unit(self, data=None):
+        """
+        Resolve the unit before constructing resource querysets.
+
+        Unit In-Charge users are always pinned to their account's unit. Admins
+        select a unit using the form; accepting either POST or GET lets the
+        page reload after unit selection and show only that unit's resources.
+        """
+        if not is_incident_admin(self.request.user):
+            return self.request.user.unit
+
+        raw_unit_id = (
+            data.get("unit")
+            if data is not None
+            else self.request.GET.get("unit")
+        )
+        if not raw_unit_id:
+            return None
+
+        from civil_defence_app.personnel.models import Unit
+
+        return Unit.objects.filter(pk=raw_unit_id).first()
+
     def _get_form(self, data=None):
         """
         Helper that builds the form with the current user's unit injected.
         Called from both get() and post() to avoid repeating the kwarg.
         """
-        return IncidentDispatchForm(data=data, unit=self.request.user.unit)
+        return IncidentDispatchForm(
+            data=data,
+            unit=self._selected_unit(data),
+            allow_unit_selection=is_incident_admin(self.request.user),
+        )
 
     def get(self, request, *args, **kwargs):
         """Render the blank dispatch form."""
         from django.shortcuts import render
 
-        return render(request, self.template_name, {"form": self._get_form()})
+        return render(
+            request,
+            self.template_name,
+            {
+                "form": self._get_form(),
+                "can_select_unit": is_incident_admin(request.user),
+            },
+        )
 
     def post(self, request, *args, **kwargs):
         """Validate and save the incident + all resource allocations."""
@@ -229,7 +281,14 @@ class IncidentDispatchView(UnitInChargeRequiredMixin, LoginRequiredMixin, View):
 
         if not form.is_valid():
             # Return the form with validation errors highlighted.
-            return render(request, self.template_name, {"form": form})
+            return render(
+                request,
+                self.template_name,
+                {
+                    "form": form,
+                    "can_select_unit": is_incident_admin(request.user),
+                },
+            )
 
         # ── Wrap everything in a database transaction ─────────────────────────
         # transaction.atomic() means: execute all the DB writes below as a
@@ -239,7 +298,14 @@ class IncidentDispatchView(UnitInChargeRequiredMixin, LoginRequiredMixin, View):
             # 1. Save the Incident itself (commit=False would skip the DB write
             #    so we use commit=True — the default — here).
             incident = form.save(commit=False)
-            incident.unit = request.user.unit
+            selected_unit = (
+                form.cleaned_data["unit"]
+                if is_incident_admin(request.user)
+                else request.user.unit
+            )
+            if not can_create_incident(request.user, selected_unit):
+                raise PermissionDenied
+            incident.unit = selected_unit
             incident.reported_by = request.user
             incident.status = IncidentStatus.OPEN
             # The model's save() auto-generates incident_number.
@@ -285,7 +351,7 @@ class IncidentDispatchView(UnitInChargeRequiredMixin, LoginRequiredMixin, View):
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-class IncidentEditView(UnitInChargeRequiredMixin, LoginRequiredMixin, View):
+class IncidentEditView(LoginRequiredMixin, View):
     """
     Unit In-Charge updates an open incident and may dispatch extra resources.
 
@@ -300,36 +366,30 @@ class IncidentEditView(UnitInChargeRequiredMixin, LoginRequiredMixin, View):
     template_name = "incidents/incident_dispatch.html"
 
     def _incident_queryset(self):
-        user = self.request.user
-        qs = Incident.objects.select_related("unit").prefetch_related(
+        return Incident.objects.select_related("unit").prefetch_related(
             "assignments__volunteer",
             "equipment_allocations__equipment",
             "vehicle_allocations__vehicle",
         )
-        if not user.is_superuser:
-            qs = qs.filter(unit=user.unit)
-        return qs
 
     def _get_incident(self, pk: int) -> Incident:
-        return get_object_or_404(self._incident_queryset(), pk=pk)
+        incident = get_object_or_404(self._incident_queryset(), pk=pk)
+        if not can_change_incident(self.request.user, incident):
+            raise PermissionDenied
+        return incident
 
     def _get_form(self, incident: Incident, data=None):
         return IncidentEditForm(
             data=data,
             instance=incident,
             incident=incident,
-            unit=self.request.user.unit,
+            unit=incident.unit,
         )
 
     def get(self, request, pk, *args, **kwargs):
         from django.shortcuts import render
 
         incident = self._get_incident(pk)
-        if incident.status == IncidentStatus.CLOSED:
-            messages.error(request, "Closed incidents cannot be edited.")
-            return redirect(
-                reverse("incidents:incident-detail", kwargs={"pk": incident.pk}),
-            )
         return render(
             request,
             self.template_name,
@@ -345,12 +405,6 @@ class IncidentEditView(UnitInChargeRequiredMixin, LoginRequiredMixin, View):
         from django.shortcuts import render
 
         incident = self._get_incident(pk)
-        if incident.status == IncidentStatus.CLOSED:
-            messages.error(request, "Closed incidents cannot be edited.")
-            return redirect(
-                reverse("incidents:incident-detail", kwargs={"pk": incident.pk}),
-            )
-
         form = self._get_form(incident, data=request.POST)
         if not form.is_valid():
             return render(
@@ -423,16 +477,14 @@ class IncidentReportView(LoginRequiredMixin, UpdateView):
     template_name = "incidents/incident_report.html"
 
     def get_queryset(self):
-        """
-        Restrict editing to:
-          - the unit's own incidents (if unit-in-charge)
-          - all incidents for superusers
-        """
-        user = self.request.user
-        qs = Incident.objects.select_related("unit")
-        if not user.is_superuser:
-            qs = qs.filter(unit=user.unit)
-        return qs
+        """Fetch all incidents; the object helper makes the authorization decision."""
+        return Incident.objects.select_related("unit")
+
+    def get_object(self, queryset=None):
+        incident = super().get_object(queryset)
+        if not can_change_incident(self.request.user, incident):
+            raise PermissionDenied
+        return incident
 
     def get_form_kwargs(self):
         """
@@ -469,18 +521,7 @@ class IncidentReportView(LoginRequiredMixin, UpdateView):
         return super().post(request, *args, **kwargs)
 
     def form_valid(self, form):
-        """
-        Called by UpdateView when the report form passes validation.
-        Saves the updated Incident and shows a success message.
-        """
-        incident = form.save()
-        messages.success(
-            request,  # noqa: F821 — 'request' is available via self.request
-            f"Report for {incident.incident_number} saved successfully.",
-        )
-        return redirect(self.get_success_url())
-
-    def form_valid(self, form):
+        """Save a valid report and return to the incident detail page."""
         incident = form.save()
         messages.success(
             self.request,
@@ -513,4 +554,121 @@ class IncidentReportView(LoginRequiredMixin, UpdateView):
 
         return redirect(
             reverse("incidents:incident-report", kwargs={"pk": self.object.pk}),
+        )
+
+
+# Deletion uses Django's two-step DeleteView contract: GET renders a warning,
+# while only a CSRF-protected POST performs the cascade. The permission helper
+# runs for both requests, so hidden buttons can never substitute for security.
+class IncidentDeleteView(LoginRequiredMixin, DeleteView):
+    """Confirm and delete one authorized incident."""
+
+    model = Incident
+    template_name = "incidents/confirm_delete.html"
+    success_url = reverse_lazy("incidents:incident-list")
+
+    def get_object(self, queryset=None):
+        incident = super().get_object(queryset)
+        if not can_delete_incident(self.request.user, incident):
+            raise PermissionDenied
+        return incident
+
+    def form_valid(self, form):
+        messages.success(
+            self.request,
+            f"Incident {self.object.incident_number} deleted.",
+        )
+        return super().form_valid(form)
+
+
+# Diary-entry CRUD is intentionally nested beneath its parent incident in the
+# user journey. Create authorizes the parent; update/delete authorize the entry
+# and inherit unit and closed-state rules from ``entry.incident``.
+class IncidentLogCreateView(LoginRequiredMixin, CreateView):
+    """Add one chronological diary entry to an incident."""
+
+    model = IncidentLog
+    form_class = IncidentLogForm
+    template_name = "incidents/incident_log_form.html"
+
+    def dispatch(self, request, *args, **kwargs):
+        self.incident = get_object_or_404(Incident, pk=kwargs["incident_pk"])
+        if not can_create_incident_log(request.user, self.incident):
+            raise PermissionDenied
+        return super().dispatch(request, *args, **kwargs)
+
+    def form_valid(self, form):
+        form.instance.incident = self.incident
+        form.instance.entered_by = self.request.user
+        messages.success(self.request, "Incident diary entry added.")
+        return super().form_valid(form)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["incident"] = self.incident
+        context["is_edit"] = False
+        return context
+
+    def get_success_url(self):
+        return reverse("incidents:incident-detail", kwargs={"pk": self.incident.pk})
+
+
+class IncidentLogUpdateView(LoginRequiredMixin, UpdateView):
+    """Edit one authorized incident diary entry."""
+
+    model = IncidentLog
+    form_class = IncidentLogForm
+    template_name = "incidents/incident_log_form.html"
+    context_object_name = "entry"
+
+    def get_queryset(self):
+        return IncidentLog.objects.select_related("incident")
+
+    def get_object(self, queryset=None):
+        entry = super().get_object(queryset)
+        if not can_change_incident_log(self.request.user, entry):
+            raise PermissionDenied
+        return entry
+
+    def form_valid(self, form):
+        messages.success(self.request, "Incident diary entry updated.")
+        return super().form_valid(form)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["incident"] = self.object.incident
+        context["is_edit"] = True
+        return context
+
+    def get_success_url(self):
+        return reverse(
+            "incidents:incident-detail",
+            kwargs={"pk": self.object.incident_id},
+        )
+
+
+class IncidentLogDeleteView(LoginRequiredMixin, DeleteView):
+    """Confirm and delete one authorized incident diary entry."""
+
+    model = IncidentLog
+    template_name = "incidents/confirm_delete.html"
+    context_object_name = "entry"
+
+    def get_queryset(self):
+        return IncidentLog.objects.select_related("incident")
+
+    def get_object(self, queryset=None):
+        entry = super().get_object(queryset)
+        if not can_delete_incident_log(self.request.user, entry):
+            raise PermissionDenied
+        return entry
+
+    def form_valid(self, form):
+        messages.success(self.request, "Incident diary entry deleted.")
+        return super().form_valid(form)
+
+    def get_success_url(self):
+        return reverse(
+            "incidents:incident-detail",
+            kwargs={"pk": self.object.incident_id},
         )

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block title %}Confirm Delete — Civil Defence{% endblock title %}
+
+{% block content %}
+  {# Deletion is deliberately a two-step action: this page explains the impact, while only the POST form mutates data. #}
+  <div class="container py-5">
+    <div class="row justify-content-center">
+      <div class="col-lg-7">
+        <div class="card border-danger shadow-sm">
+          <div class="card-header bg-danger text-white fw-semibold">Confirm deletion</div>
+          <div class="card-body">
+            {% if entry %}
+              <p>Delete this diary entry from <strong>{{ entry.incident.incident_number }}</strong>?</p>
+              <blockquote class="border-start border-3 ps-3 text-muted">
+                {{ entry.action_taken|truncatechars:240 }}
+              </blockquote>
+              <p class="small text-muted mb-0">This action cannot be undone.</p>
+            {% else %}
+              <p>
+                Delete incident <strong>{{ object.incident_number }} — {{ object.title }}</strong>?
+              </p>
+              <p class="text-danger mb-0">
+                Its diary, assignments, media, and related allocations will also be deleted.
+                This action cannot be undone.
+              </p>
+            {% endif %}
+          </div>
+          {# CSRF protection prevents another website from submitting this destructive request on the user's behalf. #}
+          <div class="card-footer d-flex gap-2">
+            <form method="post">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-danger">Delete permanently</button>
+            </form>
+            {% if entry %}
+              <a href="{% url 'incidents:incident-detail' entry.incident_id %}"
+                 class="btn btn-outline-secondary">Cancel</a>
+            {% else %}
+              <a href="{% url 'incidents:incident-detail' object.pk %}"
+                 class="btn btn-outline-secondary">Cancel</a>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+{% endblock content %}

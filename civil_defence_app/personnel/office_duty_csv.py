@@ -154,6 +154,11 @@ def apply_office_duty_csv_upload(
     """
     Parse CSV and upsert VolunteerOfficeDutyMonth rows plus submission record.
 
+    Each upserted month row stores ``recorded_by=user`` so wage reports can show
+    which Unit In-Charge or HQ Admin assigned the office duty (same role as
+    IncidentAssignment.assigned_by for operational deployments). The unit-level
+    OfficeDutyMonthSubmission stores the same user as ``submitted_by``.
+
     Returns the number of volunteer rows processed. Raises ValidationError on failure.
     All DB changes run in one transaction.
     """

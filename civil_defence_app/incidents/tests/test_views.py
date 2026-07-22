@@ -32,14 +32,18 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from django.urls import reverse
+from django.utils import timezone
 
 from civil_defence_app.incidents.models import Incident
 from civil_defence_app.incidents.models import IncidentAssignment
 from civil_defence_app.incidents.models import IncidentAssignmentRole
+from civil_defence_app.incidents.models import IncidentLog
 from civil_defence_app.incidents.models import IncidentMedia
 from civil_defence_app.incidents.models import IncidentStatus
 from civil_defence_app.users.models import User
+from civil_defence_app.users.models import UserRole
 
+from .factories import AdminUserFactory
 from .factories import EquipmentFactory
 from .factories import IncidentFactory
 from .factories import UICUserFactory
@@ -399,7 +403,7 @@ class TestIncidentEditView:
         client = login_client(uic_b)
         url = reverse("incidents:incident-edit", kwargs={"pk": incident.pk})
         response = client.get(url)
-        assert response.status_code == 404
+        assert response.status_code == 403
 
     def test_closed_incident_redirects_to_detail(self):
         uic = UICUserFactory.create()
@@ -407,8 +411,7 @@ class TestIncidentEditView:
         client = login_client(uic)
         url = reverse("incidents:incident-edit", kwargs={"pk": incident.pk})
         response = client.get(url)
-        assert response.status_code == 302
-        assert str(incident.pk) in response["Location"]
+        assert response.status_code == 403
 
     def test_post_updates_incident_and_adds_assignments(self):
         uic = UICUserFactory.create()
@@ -505,7 +508,7 @@ class TestIncidentReportView:
         client = login_client(uic_b)
         url = reverse("incidents:incident-report", kwargs={"pk": incident.pk})
         response = client.get(url)
-        assert response.status_code == 404
+        assert response.status_code == 403
 
     def test_save_report_updates_incident(self):
         """
@@ -580,3 +583,217 @@ class TestIncidentReportView:
         )
         assert response.status_code == 302
         assert IncidentMedia.objects.filter(incident=incident).count() == 0
+
+    # A matching unit is not enough by itself. This regression test protects
+    # the server endpoint from Volunteers who manually enter the report URL
+    # even though the template does not show them a report button.
+    def test_same_unit_volunteer_cannot_modify_report(self):
+        uic = UICUserFactory.create()
+        volunteer_user = UICUserFactory.create(
+            role=UserRole.VOLUNTEER,
+            unit=uic.unit,
+        )
+        incident = IncidentFactory.create(unit=uic.unit)
+        client = login_client(volunteer_user)
+        url = reverse("incidents:incident-report", kwargs={"pk": incident.pk})
+
+        response = client.post(
+            url,
+            {
+                "action": "save_report",
+                "final_report": "Unauthorized change",
+                "status": IncidentStatus.CLOSED,
+            },
+        )
+
+        assert response.status_code == 403
+        incident.refresh_from_db()
+        assert incident.final_report != "Unauthorized change"
+
+    # ADMIN is an application role, so it grants cross-unit and closed-record
+    # access without depending on Django's superuser flag.
+    def test_admin_role_can_edit_closed_cross_unit_report(self):
+        admin = AdminUserFactory.create(is_superuser=False)
+        incident = IncidentFactory.create(status=IncidentStatus.CLOSED)
+        client = login_client(admin)
+        url = reverse("incidents:incident-report", kwargs={"pk": incident.pk})
+
+        response = client.post(
+            url,
+            {
+                "action": "save_report",
+                "final_report": "Administrative correction",
+                "status": IncidentStatus.CLOSED,
+            },
+        )
+
+        assert response.status_code == 302
+        incident.refresh_from_db()
+        assert incident.final_report == "Administrative correction"
+
+
+# These integration tests exercise the confirmation endpoint as well as the
+# final POST. They ensure hiding a delete link is never the only protection.
+class TestIncidentDeleteView:
+    def test_owning_uic_can_delete_open_incident(self):
+        uic = UICUserFactory.create()
+        incident = IncidentFactory.create(unit=uic.unit, status=IncidentStatus.OPEN)
+        client = login_client(uic)
+        url = reverse("incidents:incident-delete", kwargs={"pk": incident.pk})
+
+        assert client.get(url).status_code == 200
+        response = client.post(url)
+
+        assert response.status_code == 302
+        assert Incident.objects.filter(pk=incident.pk).exists() is False
+
+    def test_uic_cannot_delete_cross_unit_or_closed_incident(self):
+        uic = UICUserFactory.create()
+        cross_unit = IncidentFactory.create(status=IncidentStatus.OPEN)
+        own_closed = IncidentFactory.create(
+            unit=uic.unit,
+            status=IncidentStatus.CLOSED,
+        )
+        client = login_client(uic)
+
+        cross_response = client.post(
+            reverse("incidents:incident-delete", kwargs={"pk": cross_unit.pk}),
+        )
+        closed_response = client.post(
+            reverse("incidents:incident-delete", kwargs={"pk": own_closed.pk}),
+        )
+
+        assert cross_response.status_code == 403
+        assert closed_response.status_code == 403
+        assert Incident.objects.filter(pk=cross_unit.pk).exists()
+        assert Incident.objects.filter(pk=own_closed.pk).exists()
+
+    def test_admin_can_delete_closed_cross_unit_incident(self):
+        admin = AdminUserFactory.create()
+        incident = IncidentFactory.create(status=IncidentStatus.CLOSED)
+        client = login_client(admin)
+
+        response = client.post(
+            reverse("incidents:incident-delete", kwargs={"pk": incident.pk}),
+        )
+
+        assert response.status_code == 302
+        assert Incident.objects.filter(pk=incident.pk).exists() is False
+
+
+# Diary records inherit every authorization decision from their parent
+# incident. This class covers all three mutation routes and the read-only UI.
+class TestIncidentLogCrud:
+    def test_owning_uic_can_create_edit_and_delete_open_diary_entry(self):
+        uic = UICUserFactory.create()
+        incident = IncidentFactory.create(unit=uic.unit, status=IncidentStatus.OPEN)
+        client = login_client(uic)
+
+        create_response = client.post(
+            reverse(
+                "incidents:incident-log-add",
+                kwargs={"incident_pk": incident.pk},
+            ),
+            {
+                "timestamp": "2026-07-21T18:30",
+                "action_taken": "Team reached the scene.",
+            },
+        )
+        entry = IncidentLog.objects.get(incident=incident)
+
+        assert create_response.status_code == 302
+        assert entry.entered_by == uic
+
+        edit_response = client.post(
+            reverse("incidents:incident-log-edit", kwargs={"pk": entry.pk}),
+            {
+                "timestamp": "2026-07-21T18:45",
+                "action_taken": "Team established an incident perimeter.",
+            },
+        )
+        entry.refresh_from_db()
+
+        assert edit_response.status_code == 302
+        assert entry.action_taken == "Team established an incident perimeter."
+
+        delete_response = client.post(
+            reverse("incidents:incident-log-delete", kwargs={"pk": entry.pk}),
+        )
+
+        assert delete_response.status_code == 302
+        assert IncidentLog.objects.filter(pk=entry.pk).exists() is False
+
+    def test_volunteer_can_read_diary_but_cannot_mutate_it(self):
+        incident = IncidentFactory.create(status=IncidentStatus.OPEN)
+        entry = IncidentLog.objects.create(
+            incident=incident,
+            timestamp=timezone.now(),
+            action_taken="Visible statewide diary note.",
+        )
+        volunteer_user = UICUserFactory.create(role=UserRole.VOLUNTEER)
+        client = login_client(volunteer_user)
+
+        detail_response = client.get(
+            reverse("incidents:incident-detail", kwargs={"pk": incident.pk}),
+        )
+        edit_response = client.post(
+            reverse("incidents:incident-log-edit", kwargs={"pk": entry.pk}),
+            {
+                "timestamp": "2026-07-21T19:00",
+                "action_taken": "Unauthorized edit.",
+            },
+        )
+
+        assert detail_response.status_code == 200
+        assert "Visible statewide diary note." in detail_response.content.decode()
+        assert edit_response.status_code == 403
+        entry.refresh_from_db()
+        assert entry.action_taken == "Visible statewide diary note."
+
+    def test_admin_can_manage_closed_cross_unit_diary_entry(self):
+        admin = AdminUserFactory.create()
+        incident = IncidentFactory.create(status=IncidentStatus.CLOSED)
+        client = login_client(admin)
+        create_url = reverse(
+            "incidents:incident-log-add",
+            kwargs={"incident_pk": incident.pk},
+        )
+
+        response = client.post(
+            create_url,
+            {
+                "timestamp": "2026-07-21T20:00",
+                "action_taken": "Administrative historical correction.",
+            },
+        )
+
+        assert response.status_code == 302
+        assert IncidentLog.objects.filter(
+            incident=incident,
+            action_taken="Administrative historical correction.",
+        ).exists()
+
+
+# Admin creation has an explicit unit selector because an Admin account does
+# not need its own unit. The selected unit must also scope all submitted
+# responders and resources.
+class TestAdminIncidentDispatch:
+    def test_admin_can_create_incident_for_selected_unit(self):
+        admin = AdminUserFactory.create(unit=None)
+        volunteer = VolunteerFactory.create()
+        client = login_client(admin)
+
+        response = client.post(
+            reverse("incidents:incident-dispatch"),
+            {
+                "unit": str(volunteer.unit_id),
+                "title": "Admin-created incident",
+                "incident_type": "FIRE",
+                "assignment_volunteer": [str(volunteer.pk)],
+                "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+            },
+        )
+
+        assert response.status_code == 302
+        incident = Incident.objects.get(title="Admin-created incident")
+        assert incident.unit_id == volunteer.unit_id

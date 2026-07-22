@@ -42,6 +42,10 @@ class ServiceLogRow:
     adds that many office days to office_credit_year only (ignores period overlap).
 
     period_end is None when still open (ongoing incident or open office stretch).
+
+    assigned_by_display is the UIC or HQ Admin who authorized the duty: the
+    IncidentAssignment.assigned_by user for operational rows, or the CSV
+    uploader stored on VolunteerOfficeDutyMonth.recorded_by for office rows.
     """
 
     deployment_kind: str
@@ -52,11 +56,28 @@ class ServiceLogRow:
     sort_key: datetime
     office_days_credited: int | None = None
     office_credit_year: int | None = None
+    assigned_by_display: str | None = None
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # DATE HELPERS
 # ─────────────────────────────────────────────────────────────────────────────
+
+
+def _user_display_name(user) -> str | None:
+    """
+    Prefer the Civil Defence ``name`` field, then Django's full name, then the
+    username. Returning ``None`` lets templates render an em dash when nobody
+    is recorded — for example older imports before attribution existed.
+    """
+    if user is None:
+        return None
+    return (
+        getattr(user, "name", None)
+        or user.get_full_name()
+        or getattr(user, "username", None)
+        or None
+    )
 
 
 def local_date_from_datetime(dt: datetime | None) -> date | None:
@@ -140,6 +161,7 @@ def build_service_log_rows(volunteer) -> list[ServiceLogRow]:
                 period_end=period_end,
                 incident_pk=incident.pk,
                 sort_key=sort_key,
+                assigned_by_display=_user_display_name(assignment.assigned_by),
             ),
         )
 
@@ -160,6 +182,7 @@ def build_service_log_rows(volunteer) -> list[ServiceLogRow]:
                 sort_key=sort_key,
                 office_days_credited=month_row.days_worked,
                 office_credit_year=y,
+                assigned_by_display=_user_display_name(month_row.recorded_by),
             ),
         )
 

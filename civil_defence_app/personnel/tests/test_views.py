@@ -270,6 +270,29 @@ class TestVolunteerDetailView:
         assert "Service Log Flood Event" in html
         assert "Days served by calendar year" in html
 
+    def test_service_log_shows_office_duty_assigned_by(self):
+        """
+        Monthly office-duty rows must show who assigned them (UIC or Admin),
+        just as incident deployments show IncidentAssignment.assigned_by.
+        """
+        unit = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit, name="Akibuddin Mondal")
+        vol = VolunteerFactory.create(unit=unit, name="Goutam Bhandari")
+        VolunteerOfficeDutyMonth.objects.create(
+            volunteer=vol,
+            year=2026,
+            month=3,
+            days_worked=29,
+            recorded_by=uic,
+        )
+        url = reverse("personnel:volunteer-detail", kwargs={"pk": vol.pk})
+        response = _login(uic).get(url)
+        assert response.status_code == 200
+        html = response.content.decode()
+        assert "Assigned by" in html
+        assert "Office duty — Mar 2026 (29 days)" in html
+        assert "Akibuddin Mondal" in html
+
     def test_volunteer_detail_links_csv_for_owning_uic(self):
         """Owning UIC sees link to monthly office-duty CSV workflow."""
         unit = UnitFactory.create()
@@ -527,9 +550,44 @@ class TestOfficeDutyMonthlyUpload:
         assert r.status_code == 302
         row = VolunteerOfficeDutyMonth.objects.get(volunteer=vol, year=2026, month=6)
         assert row.days_worked == 5
-        assert OfficeDutyMonthSubmission.objects.filter(
-            unit=unit, year=2026, month=6
-        ).exists()
+        # Wage accountability: the Admin who uploaded the CSV is stored as the assigner.
+        assert row.recorded_by == admin
+        submission = OfficeDutyMonthSubmission.objects.get(
+            unit=unit,
+            year=2026,
+            month=6,
+        )
+        assert submission.submitted_by == admin
+
+    def test_uic_upload_records_uic_as_assigned_by(self):
+        """
+        Unit In-Charge CSV uploads must attribute each office-duty month to that UIC,
+        mirroring IncidentAssignment.assigned_by for operational duties.
+        """
+        unit = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit, name="District UIC")
+        vol = VolunteerFactory.create(
+            unit=unit,
+            serial_no="U1",
+            name="Office Worker",
+            is_active=True,
+        )
+        csv_bytes = _csv_bytes_for_volunteers(vol, days="8")
+        f = SimpleUploadedFile("uic.csv", csv_bytes, content_type="text/csv")
+        # UIC forms hide the unit field and inject user.unit in clean(); do not
+        # post a unit PK against the empty ModelChoice queryset.
+        r = _login(uic).post(
+            self.upload_url,
+            {
+                "up-year": "2026",
+                "up-month": "3",
+                "up-csv_file": f,
+            },
+        )
+        assert r.status_code == 302
+        row = VolunteerOfficeDutyMonth.objects.get(volunteer=vol, year=2026, month=3)
+        assert row.recorded_by == uic
+        assert row.days_worked == 8
 
     def test_upload_rejects_wrong_unit_volunteer(self):
         admin = AdminUserFactory.create()

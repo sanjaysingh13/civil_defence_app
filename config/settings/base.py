@@ -360,6 +360,11 @@ SPECTACULAR_SETTINGS = {
 }
 # Your stuff...
 # ------------------------------------------------------------------------------
+# TrainingInstance admin renders one inline form field-set row per attendee.
+# Large batches (common after MIS import) exceed Django's default limit of 1000
+# POST parameters and raise TooManyFieldsSent on save.
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 5000
+
 CSRF_TRUSTED_ORIGINS = [
     "https://civildefencewb.org"
 ]

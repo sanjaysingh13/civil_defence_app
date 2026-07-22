@@ -93,6 +93,15 @@
           <div class="card shadow-sm border-secondary mb-3">
             <div class="card-header fw-semibold">Equipment type (shared description)</div>
             <div class="card-body small">
+              {# Show the shared reference photo for this equipment type when one has been uploaded. #}
+              {% if equipment.equipment_type.picture %}
+                <div class="mb-3 text-center">
+                  <img src="{{ equipment.equipment_type.picture.url }}"
+                       alt="Photo of {{ equipment.equipment_type.name }}"
+                       class="img-fluid rounded border"
+                       style="max-height: 320px; object-fit: contain;" />
+                </div>
+              {% endif %}
               <p class="mb-1 fw-semibold">{{ equipment.equipment_type.name }}</p>
               {% if equipment.equipment_type.description %}
                 <p class="mb-0 text-muted">{{ equipment.equipment_type.description }}</p>

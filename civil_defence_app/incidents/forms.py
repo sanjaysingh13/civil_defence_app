@@ -56,10 +56,12 @@ class MultipleFileInput(forms.FileInput):
 # circular-import issues caused by importing at module level from another app.
 from civil_defence_app.equipment.models import Equipment
 from civil_defence_app.fleet.models import Vehicle
+from civil_defence_app.personnel.models import Unit
 from civil_defence_app.personnel.models import Volunteer
 
 from .models import Incident
 from .models import IncidentAssignmentRole
+from .models import IncidentLog
 from .models import IncidentStatus
 
 
@@ -109,6 +111,16 @@ class IncidentDispatchForm(forms.ModelForm):
       - Equipment and vehicles use SelectMultiple list-boxes (Ctrl/Cmd multi-select).
       - Standard Incident fields use Bootstrap 5 ``form-control`` / ``form-select``.
     """
+
+    # Admins choose the target unit before selecting responders and resources.
+    # Unit In-Charge users never receive this field; their assigned unit is
+    # supplied and enforced by the view.
+    unit = forms.ModelChoiceField(
+        queryset=Unit.objects.order_by("name"),
+        required=False,
+        label=_("Owning Unit"),
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
 
     # ── Equipment multi-select (OPTIONAL) ─────────────────────────────────────
     equipment_items = forms.ModelMultipleChoiceField(
@@ -191,7 +203,13 @@ class IncidentDispatchForm(forms.ModelForm):
             ),
         }
 
-    def __init__(self, *args, unit=None, **kwargs):
+    def __init__(
+        self,
+        *args,
+        unit=None,
+        allow_unit_selection: bool = False,
+        **kwargs,
+    ):
         """
         Override __init__ to inject the unit and filter all three
         resource querysets to that unit's inventory.
@@ -204,6 +222,14 @@ class IncidentDispatchForm(forms.ModelForm):
         """
         # Call the parent __init__ first so self.fields is populated.
         super().__init__(*args, **kwargs)
+
+        self._allow_unit_selection = allow_unit_selection
+        if allow_unit_selection:
+            self.fields["unit"].required = True
+            if unit is not None:
+                self.initial["unit"] = unit
+        else:
+            self.fields.pop("unit")
 
         # Unit is required for validating assignment_volunteer PKs and for
         # volunteers_for_dispatch in the template.
@@ -314,6 +340,13 @@ class IncidentDispatchForm(forms.ModelForm):
         """
         cleaned_data = super().clean()
 
+        if self._allow_unit_selection:
+            selected_unit = cleaned_data.get("unit")
+            if selected_unit != self._unit:
+                raise ValidationError(
+                    _("Select a unit before choosing its responders and resources."),
+                )
+
         if self._unit is None:
             raise ValidationError(_("Cannot validate dispatch without a unit context."))
 
@@ -389,7 +422,12 @@ class IncidentEditForm(IncidentDispatchForm):
 
     def __init__(self, *args, incident=None, unit=None, **kwargs):
         self._incident = incident
-        super().__init__(*args, unit=unit, **kwargs)
+        super().__init__(
+            *args,
+            unit=unit,
+            allow_unit_selection=False,
+            **kwargs,
+        )
 
         if self.instance and self.instance.pk:
             if self.instance.start_time and not self.data:
@@ -606,3 +644,39 @@ class IncidentMediaUploadForm(forms.Form):
             }
         ),
     )
+
+
+# Incident diary entries use a small ModelForm so timestamps and descriptions
+# receive normal Django validation on both create and update. Ownership fields
+# are intentionally absent: the view assigns the parent incident and author.
+class IncidentLogForm(forms.ModelForm):
+    """Create or update one chronological incident diary entry."""
+
+    class Meta:
+        model = IncidentLog
+        fields = ["timestamp", "action_taken"]
+        widgets = {
+            "timestamp": forms.DateTimeInput(
+                attrs={"class": "form-control", "type": "datetime-local"},
+                format="%Y-%m-%dT%H:%M",
+            ),
+            "action_taken": forms.Textarea(
+                attrs={
+                    "class": "form-control",
+                    "rows": 5,
+                    "placeholder": "Describe the action taken at this point…",
+                },
+            ),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance and self.instance.pk:
+            self.initial["timestamp"] = self.instance.timestamp.strftime(
+                "%Y-%m-%dT%H:%M",
+            )
+        else:
+            self.initial.setdefault(
+                "timestamp",
+                timezone.now().strftime("%Y-%m-%dT%H:%M"),
+            )

@@ -11,9 +11,11 @@ all model factories for this project are centralised.
 from __future__ import annotations
 
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from django.urls import reverse
 
+from civil_defence_app.equipment.models import EquipmentType
 from civil_defence_app.incidents.tests.factories import EquipmentFactory
 from civil_defence_app.incidents.tests.factories import UICUserFactory
 from civil_defence_app.incidents.tests.factories import UnitFactory
@@ -209,3 +211,28 @@ class TestEquipmentDetailView:
         url = reverse("equipment:equipment-detail", kwargs={"pk": 999999})
         response = _login(uic).get(url)
         assert response.status_code == 404
+
+    def test_equipment_type_picture_is_shown(self):
+        """
+        When the linked EquipmentType has a picture, the detail page must
+        render an <img> whose src points at that media URL.
+        """
+        # Tiny 1x1 PNG so the test does not need a real photo on disk.
+        image = SimpleUploadedFile(
+            "type-photo.png",
+            (
+                b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
+                b"\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00"
+                b"\x00\x0cIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18"
+                b"\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+            ),
+            content_type="image/png",
+        )
+        et = EquipmentType.objects.create(name="Photo Detail Type", picture=image)
+        equip = EquipmentFactory.create(equipment_type=et, name=et.name)
+        url = reverse("equipment:equipment-detail", kwargs={"pk": equip.pk})
+        response = _login(UICUserFactory.create()).get(url)
+        html = response.content.decode()
+        assert response.status_code == 200
+        assert et.picture.url in html
+        assert f'alt="Photo of {et.name}"' in html

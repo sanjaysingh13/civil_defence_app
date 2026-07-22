@@ -61,4 +61,28 @@ urlpatterns = [
         views.IncidentReportView.as_view(),
         name="incident-report",
     ),
+    # Main incident deletion always requires a confirmation GET followed by a
+    # CSRF-protected POST. Authorization is enforced again inside the view.
+    path(
+        "<int:pk>/delete/",
+        views.IncidentDeleteView.as_view(),
+        name="incident-delete",
+    ),
+    # Diary entries are created under a parent incident, then addressed by
+    # their own primary key for later edits and deletions.
+    path(
+        "<int:incident_pk>/logs/add/",
+        views.IncidentLogCreateView.as_view(),
+        name="incident-log-add",
+    ),
+    path(
+        "logs/<int:pk>/edit/",
+        views.IncidentLogUpdateView.as_view(),
+        name="incident-log-edit",
+    ),
+    path(
+        "logs/<int:pk>/delete/",
+        views.IncidentLogDeleteView.as_view(),
+        name="incident-log-delete",
+    ),
 ]

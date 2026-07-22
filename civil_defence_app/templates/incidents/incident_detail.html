@@ -61,6 +61,10 @@
           <a href="{% url 'incidents:incident-report' incident.pk %}"
              class="btn btn-outline-secondary btn-sm">&#x270F; Edit Report</a>
         {% endif %}
+        {% if can_delete %}
+          <a href="{% url 'incidents:incident-delete' incident.pk %}"
+             class="btn btn-outline-danger btn-sm">&#x1F5D1; Delete Incident</a>
+        {% endif %}
         <a href="{% url 'incidents:incident-list' %}"
            class="btn btn-outline-secondary btn-sm">&#x2190; All Incidents</a>
       </div>
@@ -276,6 +280,55 @@
             </div>
           </div>
         </div>
+      {% endif %}
+    </div>
+    {# Every authenticated user can read the diary; mutation controls are derived from server-side permission helpers. #}
+    <div class="card shadow-sm mb-3">
+      <div class="card-header fw-semibold d-flex justify-content-between align-items-center">
+        <span>&#x1F4D6; Incident Diary</span>
+        {% if can_add_log %}
+          <a href="{% url 'incidents:incident-log-add' incident.pk %}"
+             class="btn btn-primary btn-sm">Add Entry</a>
+        {% endif %}
+      </div>
+      {% if incident.log_entries.all %}
+        <div class="table-responsive">
+          <table class="table table-sm table-striped mb-0 align-middle">
+            <thead class="table-light">
+              <tr>
+                <th class="text-nowrap">Time</th>
+                <th>Action Taken</th>
+                <th>Entered By</th>
+                <th class="text-end">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for entry in incident.log_entries.all %}
+                <tr>
+                  <td class="text-nowrap">{{ entry.timestamp|date:"d M Y H:i" }}</td>
+                  <td style="white-space: pre-wrap;">{{ entry.action_taken }}</td>
+                  <td>
+                    {% if entry.entered_by %}
+                      {{ entry.entered_by.name|default:entry.entered_by.username }}
+                    {% else %}
+                      —
+                    {% endif %}
+                  </td>
+                  <td class="text-end text-nowrap">
+                    {% if entry.pk in editable_log_ids %}
+                      <a href="{% url 'incidents:incident-log-edit' entry.pk %}"
+                         class="btn btn-outline-primary btn-sm">Edit</a>
+                      <a href="{% url 'incidents:incident-log-delete' entry.pk %}"
+                         class="btn btn-outline-danger btn-sm">Delete</a>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div class="card-body text-muted small">No diary entries have been recorded.</div>
       {% endif %}
     </div>
     {% if incident.final_report %}

@@ -1,1 +1,74 @@
 {% extends "base.html" %}
+{% load static i18n %}
+
+{# Page <title> shown in the browser tab. #}
+{% block title %}
+  Civil Defence, WB
+{% endblock title %}
+
+{#
+  bodyclass is appended onto <body class="..."> in base.html.
+  We use "page-home" as a CSS hook so only the homepage can go full-bleed
+  (escape the Bootstrap .container that wraps every other page).
+#}
+{% block bodyclass %}page-home{% endblock bodyclass %}
+
+{% block css %}
+  {# Keep Bootstrap + project.css from base, then add homepage-only assets. #}
+  {{ block.super }}
+
+  {#
+    Distinctive type (not Inter / Roboto / Arial / system):
+    - Barlow Condensed → strong poster-like brand wordmark
+    - Fraunces → soft serif for the tagline (human, warm contrast to the condensed brand)
+  #}
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600&display=swap"
+        rel="stylesheet" />
+
+  <link href="{% static 'css/home.css' %}" rel="stylesheet" />
+{% endblock css %}
+
+{% block main %}
+  {# Full-viewport hero. The image is the dominant plane (background), not an inset card. Composition budget: brand · one tagline · one CTA group · one photo. #}
+  <section class="home-hero"
+           aria-label="Civil Defence West Bengal">
+    {#
+      The <img> is position:absolute and covers the section.
+      Using a real <img> (not only CSS background) helps accessibility and LCP.
+      home-hero.jpg is a web JPEG converted from IMG_0998.HEIC (browsers do not
+      reliably display HEIC).
+    #}
+    <img class="home-hero__photo"
+         src="{% static 'images/home-hero.jpg' %}"
+         alt="Civil Defence volunteers in a rescue boat on the water"
+         width="1800"
+         height="2400"
+         fetchpriority="high" />
+
+    {# Soft dark gradient so white/cream text stays readable over the photo. #}
+    <div class="home-hero__veil" aria-hidden="true"></div>
+
+    <div class="home-hero__copy">
+      {# Brand is hero-level — large enough that removing the navbar still reads as Civil Defence. #}
+      <p class="home-hero__brand">Civil Defence</p>
+
+      {# Exact tagline requested for this homepage. #}
+      <h1 class="home-hero__tagline">
+        Civil Defence, WB - We don't save just humans
+      </h1>
+
+      {# One CTA group: sign in when anonymous; open the workflow guide when signed in. #}
+      <div class="home-hero__actions">
+        {% if request.user.is_authenticated %}
+          <a class="home-hero__cta"
+             href="{% url 'about' %}">{% translate "Open workflow guide" %}</a>
+        {% else %}
+          <a class="home-hero__cta"
+             href="{% url 'account_login' %}">{% translate "Sign In" %}</a>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+{% endblock main %}
