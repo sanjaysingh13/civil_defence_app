@@ -165,16 +165,16 @@ class TestIncidentDispatchForm:
         labels = {row["label"] for row in form.volunteers_for_dispatch_json()}
         assert any("Dispatch Child" in label for label in labels)
 
-    def test_admin_statewide_may_dispatch_any_volunteer(self):
+    def test_admin_statewide_may_dispatch_any_resources(self):
         """
-        Admin (statewide_volunteers=True) may assign responders from any unit
-        while equipment/vehicles stay on the owning unit's managed tree.
+        Admin (statewide_resources=True) may assign volunteers, equipment, and
+        vehicles from any unit while the incident still belongs to the owning unit.
         """
         owning = UnitFactory.create(name="Owning Unit Admin")
         other = UnitFactory.create(name="Other Unit Admin")
         volunteer_other = VolunteerFactory.create(unit=other, name="Remote Vol")
-        equipment = EquipmentFactory.create(unit=owning)
-        foreign_equip = EquipmentFactory.create(unit=other)
+        equipment_other = EquipmentFactory.create(unit=other)
+        vehicle_other = VehicleFactory.create(unit=other)
 
         data = {
             "title": "HQ multi-unit deployment",
@@ -182,21 +182,43 @@ class TestIncidentDispatchForm:
             "unit": owning.pk,
             "assignment_volunteer": [str(volunteer_other.pk)],
             "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
-            "equipment_items": [equipment.pk],
+            "equipment_items": [equipment_other.pk],
+            "vehicles": [vehicle_other.pk],
         }
         form = IncidentDispatchForm(
             data=data,
             unit=owning,
             allow_unit_selection=True,
-            statewide_volunteers=True,
+            statewide_resources=True,
         )
         assert form.is_valid(), form.errors
         assert form.cleaned_data["dispatch_assignments"] == [
             (volunteer_other, IncidentAssignmentRole.FIREFIGHTER),
         ]
-        assert equipment in form.cleaned_data["equipment_items"]
-        # Foreign equipment must not appear in the owning-unit queryset.
-        assert foreign_equip not in form.fields["equipment_items"].queryset
+        assert equipment_other in form.cleaned_data["equipment_items"]
+        assert vehicle_other in form.cleaned_data["vehicles"]
+        # Statewide pools must include the foreign unit's gear in the queryset.
+        assert equipment_other in form.fields["equipment_items"].queryset
+        assert vehicle_other in form.fields["vehicles"].queryset
+
+    def test_uic_cannot_dispatch_foreign_equipment_or_vehicle(self):
+        """UIC managed-tree scope rejects equipment/vehicles outside the tree."""
+        unit = UnitFactory.create()
+        other = UnitFactory.create()
+        volunteer = VolunteerFactory.create(unit=unit)
+        foreign_equip = EquipmentFactory.create(unit=other)
+        foreign_vehicle = VehicleFactory.create(unit=other)
+        data = {
+            "title": "Local only",
+            "incident_type": "FLOOD",
+            "assignment_volunteer": [str(volunteer.pk)],
+            "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+            "equipment_items": [foreign_equip.pk],
+            "vehicles": [foreign_vehicle.pk],
+        }
+        form = IncidentDispatchForm(data=data, unit=unit)
+        assert not form.is_valid()
+        assert "equipment_items" in form.errors or "vehicles" in form.errors
 
     def test_child_unit_cannot_dispatch_parent_or_sibling_volunteers(self):
         """Subunit UIC scope stays local — no climb to parent or siblings."""

@@ -59,7 +59,8 @@
                 </label>
                 {{ form.unit }}
                 <div class="form-text">
-                  Selecting a unit reloads its equipment list. Volunteer search is statewide for Admins.
+                  Selecting a unit sets the owning unit. Admins may pick volunteers
+                  and equipment from any unit statewide.
                 </div>
                 {% if form.unit.errors %}
                   <div class="invalid-feedback d-block">{{ form.unit.errors }}</div>
@@ -157,9 +158,9 @@
 <script>
 (function () {
   /*
-   * Admin unit change reloads equipment querysets for the owning unit.
-   * Volunteer autocomplete uses the shared personnel search (Admin statewide /
-   * UIC managed tree) and does not depend on that reload for Admins.
+   * Admin unit change still reloads the page for the owning-unit field.
+   * Volunteer autocomplete and equipment lists are statewide for Admins
+   * (UIC stays on the managed unit tree).
    */
   var unitSelect = document.getElementById("id_unit");
   if (unitSelect) {

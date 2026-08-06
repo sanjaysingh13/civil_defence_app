@@ -1,0 +1,458 @@
+
+
+<div class="bg-primary text-white border rounded-3 p-4 mb-4 shadow">
+  <div class="d-flex flex-column flex-lg-row align-items-lg-center justify-content-lg-between gap-3">
+    <div>
+      <h1 class="h3 mb-2">সিভিল ডিফেন্স অ্যাপ — কর্মপ্রবাহ নির্দেশিকা</h1>
+      <p class="mb-0 opacity-90">
+        ঘটনা লগ, রিপোর্ট, অফিস ডিউটি, সরঞ্জাম, প্রশিক্ষণ, কর্মী এবং অ্যাডমিন কাজের ধাপে ধাপে নির্দেশনা।
+        এই পৃষ্ঠাটি অপারেশনাল চেকলিস্ট হিসেবে ব্যবহার করুন; দৈনন্দিন নেভিগেশনের জন্য ন্যাভবার ব্যবহার করুন।
+      </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <a class="btn btn-light" href="{% url 'incidents:incident-list' %}">
+        <i class="fas fa-list" aria-hidden="true"></i> ঘটনার লগ
+      </a>
+      <a class="btn btn-outline-light"
+         href="{% url 'incidents:incident-dispatch' %}">
+        <i class="fas fa-plus-circle" aria-hidden="true"></i> ঘটনা লগ করুন
+      </a>
+      <a class="btn btn-outline-light"
+         href="{% url 'equipment:equipment-inventory-summary' %}">
+        <i class="fas fa-boxes" aria-hidden="true"></i> ইনভেন্টরি সারাংশ
+      </a>
+    </div>
+  </div>
+</div>
+
+<div class="row g-4 mb-4">
+  <div class="col-lg-4">
+    <div class="card h-100 shadow">
+      <div class="card-header bg-danger text-white">
+        <h2 class="h5 mb-0">
+          <i class="fas fa-clipboard-list" aria-hidden="true"></i> ঘটনা — লগ ও রিপোর্ট
+        </h2>
+      </div>
+      <div class="card-body">
+        <p class="text-muted mb-3">
+          <strong>Incident Response Log</strong> হলো সব ঘটনার চলমান রেকর্ড।
+          <strong>Incident Report</strong> ঘটনার পর নির্দিষ্ট ঘটনার পৃষ্ঠা থেকে জমা দেওয়া হয়।
+        </p>
+        <h3 class="h6 text-danger mb-2">
+          <i class="fas fa-book" aria-hidden="true"></i> ১. Incident Response Log
+        </h3>
+        <ul class="mb-3">
+          <li>
+            লগ ব্রাউজ, ফিল্টার ও খুঁজতে <a href="{% url 'incidents:incident-list' %}">সব ঘটনা</a> খুলুন।
+          </li>
+          <li>
+            ইউনিট ইন-চার্জ: নতুন এন্ট্রি ও ডিসপ্যাচ (কর্মী, সরঞ্জাম, যানবাহন) রেকর্ড করতে
+            <a href="{% url 'incidents:incident-dispatch' %}">ঘটনা লগ করুন</a> ব্যবহার করুন।
+          </li>
+          <li>
+            যেকোনো সারি ক্লিক করে (বা URL খুলে) <a href="{% url 'incidents:incident-list' %}">পূর্ণ বিবরণ</a> দেখুন — তালিকা থেকে শুরু করে একটি ঘটনা বেছে নিন।
+          </li>
+          <li>লগ সঠিক রাখুন: সময়, স্থান, সম্পদ ও স্ট্যাটাস আপডেট আনুষ্ঠানিক রিপোর্টের আগে এখানেই থাকা উচিত।</li>
+        </ul>
+        <h3 class="h6 text-danger mb-2">
+          <i class="fas fa-file-signature" aria-hidden="true"></i> ২. Incident Report
+        </h3>
+        <ul class="mb-0">
+          <li>
+            প্রতিক্রিয়ার পর <a href="{% url 'incidents:incident-list' %}">সব ঘটনা</a> থেকে সেই ঘটনার বিস্তারিত পৃষ্ঠা খুলুন।
+          </li>
+          <li>
+            সেই ঘটনার রিপোর্ট অ্যাকশন ব্যবহার করুন (URL প্যাটার্ন: <code>/incident/&lt;id&gt;/report/</code>) — বিবরণ জমা দিন ও মিডিয়া আপলোড করুন।
+          </li>
+          <li>তথ্য তাজা থাকতে রিপোর্ট সম্পূর্ণ করুন; সংস্থার প্রয়োজনীয় ছবি বা নথি সংযুক্ত করুন।</li>
+        </ul>
+      </div>
+      <div class="card-footer bg-light">
+        <div class="d-flex gap-2 flex-wrap">
+          <a href="{% url 'incidents:incident-list' %}"
+             class="btn btn-sm btn-danger">
+            <i class="fas fa-list" aria-hidden="true"></i> লগ খুলুন
+          </a>
+          <a href="{% url 'incidents:incident-dispatch' %}"
+             class="btn btn-sm btn-outline-danger">
+            <i class="fas fa-plus" aria-hidden="true"></i> নতুন ঘটনা
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="card h-100 shadow">
+      <div class="card-header bg-success text-white">
+        <h2 class="h5 mb-0">
+          <i class="fas fa-tools" aria-hidden="true"></i> সরঞ্জাম — ইনভেন্টরি ও রক্ষণাবেক্ষণ
+        </h2>
+      </div>
+      <div class="card-body">
+        <p class="text-muted mb-3">
+          <strong>Inventory Management</strong> প্রতিটি ইউনিটের মজুদ ট্র্যাক করে।
+          <strong>Maintenance</strong> সার্ভিস ও ত্রুটির রেকর্ড রাখে।
+          <strong>Overdue maintenance</strong> হলো অগ্রাধিকার/এসকেলেশন কিউ।
+        </p>
+        <h3 class="h6 text-success mb-2">
+          <i class="fas fa-warehouse" aria-hidden="true"></i> ৩. ইনভেন্টরি ব্যবস্থাপনা
+        </h3>
+        <ul class="mb-3">
+          <li>
+            অ্যাডমিন ওভারভিউ: <a href="{% url 'equipment:equipment-inventory-summary' %}">ইউনিট অনুযায়ী ইনভেন্টরি</a>।
+          </li>
+          <li>
+            বিস্তারিত তালিকা: <a href="{% url 'equipment:equipment-list' %}">সব আইটেম</a> — প্রয়োজনে ইউনিট বা স্ট্যাটাস দিয়ে ফিল্টার করুন; অ্যাডমিনরা সেই তালিকায় <strong>+ Add equipment</strong> দেখেন।
+          </li>
+          {% if request.user.is_authenticated %}
+            {% if request.user.is_superuser or request.user.is_admin_role %}
+              <li>
+                <strong>নতুন আইটেম (ওয়েব):</strong> <a href="{% url 'equipment:equipment-create' %}">সরঞ্জাম যোগ করুন</a>
+                (<code>/equipment/add/</code>) — ইউনিট, ধরন, পরিমাণ, ঐচ্ছিক নোট; সিস্টেম <code>unique_id</code> দেয় এবং ধরন থেকে নাম/ক্যাটাগরি সেট করে।
+              </li>
+            {% endif %}
+          {% endif %}
+          {% if request.user.is_authenticated and request.user.unit %}
+            <li>
+              আপনার ইউনিট: <a href="{% url 'equipment:unit-inventory' request.user.unit.pk %}">আমার ইউনিট ইনভেন্টরি</a>।
+            </li>
+          {% else %}
+            <li>ইউনিট ইন-চার্জ: Personnel থেকে আপনার ইউনিট খুলুন, তারপর Equipment মেনু থেকে “My Unit Inventory” ব্যবহার করুন।</li>
+          {% endif %}
+        </ul>
+        <h3 class="h6 text-success mb-2">
+          <i class="fas fa-wrench" aria-hidden="true"></i> ৪. রক্ষণাবেক্ষণ
+        </h3>
+        <ul class="mb-3">
+          <li>
+            অকার্যকর আইটেম: <a href="{% url 'equipment:equipment-list' %}?functional=0">অকার্যকর ফিল্টার</a> — মেরামতকে অগ্রাধিকার দিন।
+          </li>
+          <li>
+            কোনো সরঞ্জামের বিস্তারিত পৃষ্ঠা খুলে মেনটেন্যান্স লগ এন্ট্রি যোগ করুন (সার্ভিস তারিখ, নোট; প্রয়োজনে কার্যকর অবস্থায় ফিরিয়ে আনুন)।
+          </li>
+          <li>
+            ইউনিটের মেনটেন্যান্স ইতিহাস:
+            {% if request.user.is_authenticated and request.user.unit %}
+              <a href="{% url 'equipment:unit-logs' request.user.unit.pk %}">আমার ইউনিট লগ</a>
+            {% else %}
+              নিযুক্ত ইউনিট থাকলে Equipment মেনু থেকে <strong>My Unit Logs</strong> ব্যবহার করুন
+            {% endif %}
+            ।
+          </li>
+        </ul>
+        <h3 class="h6 text-success mb-2">
+          <i class="fas fa-exclamation-circle" aria-hidden="true"></i> ৫. বকেয়া রক্ষণাবেক্ষণে ব্যবস্থা
+        </h3>
+        <ul class="mb-0">
+          <li>
+            <a href="{% url 'equipment:equipment-overdue' %}">বকেয়া রক্ষণাবেক্ষণ</a> খুলুন — পরবর্তী সার্ভিস তারিখ পেরিয়ে যাওয়া আইটেম।
+          </li>
+          <li>
+            দায়িত্ব বণ্টন করুন, সার্ভিস নির্ধারণ করুন, বা প্রতিটি আইটেম হ্যান্ডল করার পর মেনটেন্যান্স লগে ব্যতিক্রম নোট করুন।
+          </li>
+          <li>তালিকা পরিষ্কার না হওয়া বা প্রতিটি সারিতে পরিকল্পনা নথিভুক্ত না হওয়া পর্যন্ত আবার পরীক্ষা করুন।</li>
+        </ul>
+      </div>
+      <div class="card-footer bg-light">
+        <div class="d-flex gap-2 flex-wrap">
+          <a href="{% url 'equipment:equipment-overdue' %}"
+             class="btn btn-sm btn-success">
+            <i class="fas fa-bell" aria-hidden="true"></i> বকেয়া
+          </a>
+          <a href="{% url 'equipment:equipment-list' %}"
+             class="btn btn-sm btn-outline-success">
+            <i class="fas fa-box" aria-hidden="true"></i> সব সরঞ্জাম
+          </a>
+          {% if request.user.is_authenticated %}
+            {% if request.user.is_superuser or request.user.is_admin_role %}
+              <a href="{% url 'equipment:equipment-create' %}"
+                 class="btn btn-sm btn-outline-success">
+                <i class="fas fa-plus" aria-hidden="true"></i> সরঞ্জাম যোগ
+              </a>
+            {% endif %}
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="card h-100 shadow">
+      <div class="card-header bg-info text-white">
+        <h2 class="h5 mb-0">
+          <i class="fas fa-user-clock" aria-hidden="true"></i> কর্মী — ডিউটি, প্রশিক্ষণ, রেকর্ড
+        </h2>
+      </div>
+      <div class="card-body">
+        <p class="text-muted mb-3">
+          <strong>অফিস ডিউটি</strong> প্রতি স্বেচ্ছাসেবকের প্রতি ক্যালেন্ডার মাসে (অফিসের দিন) Personnel-এর হাব দিয়ে রেকর্ড হয়: টেমপ্লেট ডাউনলোড, CSV আপলোড।
+          <strong>প্রশিক্ষণ</strong> প্রোগ্রাম ও উপস্থিতি কভারেজ ট্র্যাক করে।
+          <strong>কর্মী বিবরণ ব্যবস্থাপনা</strong>-তে স্বেচ্ছাসেবকের পৃষ্ঠা থেকে রোস্টার পরিবর্তন (ডি-রোস্টার / পুনঃনিয়োগ) এবং ইউনিট ও প্রোফাইল আপডেট অন্তর্ভুক্ত।
+        </p>
+        <h3 class="h6 text-info mb-2">
+          <i class="fas fa-building" aria-hidden="true"></i> ৬. অফিস ডিউটি (মাসিক CSV)
+        </h3>
+        <ul class="mb-3">
+          <li>
+            হাব থেকে শুরু করুন: <a href="{% url 'personnel:office-duty-monthly' %}">Personnel → Regular duty (CSV)</a> (<code>/personnel/office-duty/</code>) — নিযুক্ত ইউনিটসহ <strong>Admin</strong> বা <strong>Unit In-Charge</strong> (Personnel মেনু থেকেও লিঙ্ক করা)।
+          </li>
+          <li>
+            <strong>টেমপ্লেট ডাউনলোড:</strong> ইউনিট (অ্যাডমিন), বছর ও মাস বেছে নিন; ফাঁকা CSV-তে সেই ইউনিট/মাসের সক্রিয় স্বেচ্ছাসেবকদের তালিকা থাকে।
+          </li>
+          <li>
+            <strong>আপলোড:</strong> টেমপ্লেটে <strong>অফিস বা QRT ডিউটিতে কাজ করা দিন</strong> লিখুন, "Duty Type" কলামে ডিউটির ধরন দিন (O/Q = অফিস/QRT), তারপর একই হাব থেকে পূরণ করা ফাইল পোস্ট করে সেই মাস রেকর্ড করুন। <strong>নোট: সিস্টেম "Duty Type" কলামের ভিত্তিতে অফিস বা QRT ডিউটিতে মোট কাজের দিন স্বয়ংক্রিয়ভাবে হিসাব করবে। কোনো CDV কোনো ঘটনায় মোতায়েন হলে তা আলাদা করে গণনা হবে না — ধরে নেওয়া হয় Incident Response-এ শুধু QRT কর্মী ব্যবহৃত হয়। তবে সব ধরনের CDV (Office / QRT / নিয়মিত মোতায়েন নয়) প্রশিক্ষণে পাঠানো যায়। প্রশিক্ষণও "Duty performed" হিসেবে গণ্য এবং মজুরি দেওয়া হয়। কোনো CDV প্রশিক্ষণে থাকলে একই সময়ে Office/QRT ডিউটিতে থাকতে পারে না — Regular duty CSV-তে সেই দিন কমিয়ে দিতে হবে।</strong>
+          </li>
+          <li>
+            <strong>অ্যাডমিন — জমা দেওয়ার অবস্থা:</strong> <a href="{% url 'personnel:office-duty-status' %}">অফিস ডিউটি স্ট্যাটাস</a> দেখায় কোন ইউনিট নির্বাচিত মাসের জন্য জমা দিয়েছে।
+          </li>
+          <li>
+            <strong>অ্যাডমিন — UIC-কে ইমেইল:</strong> স্ট্যাটাস ফ্লো থেকে <strong>Email blank template to UICs</strong> (<code>/personnel/office-duty/email-uic/</code>) ব্যবহার করুন; ইউনিটে UIC ইমেইল না থাকলে কিছু পাঠানো হয় না — হাব থেকে টেমপ্লেট ডাউনলোড করে ম্যানুয়ালি যোগাযোগ করুন।
+          </li>
+          <li>
+            অফিস ডিউটি আর ব্যক্তিগত স্বেচ্ছাসেবক প্রোফাইল পৃষ্ঠা থেকে শুরু/শেষ করা যায় না; শুধু এই CSV কর্মপ্রবাহ ব্যবহার করুন।
+          </li>
+        </ul>
+        <h3 class="h6 text-info mb-2">
+          <i class="fas fa-chalkboard-teacher" aria-hidden="true"></i> ৭. প্রশিক্ষণ
+        </h3>
+        <ul class="mb-3">
+          {% if request.user.is_authenticated %}
+            {% if request.user.is_superuser or request.user.is_admin_role %}
+              <li>
+                <a href="{% url 'training:training-coverage-summary' %}">ইউনিট অনুযায়ী কভারেজ</a> — কোন ইউনিট প্রশিক্ষণ লক্ষ্য পূরণ করেছে দেখুন।
+              </li>
+            {% endif %}
+          {% endif %}
+          <li>
+            <a href="{% url 'training:training-list' %}">প্রোগ্রাম</a> — প্রশিক্ষণের ধরন নির্ধারণ বা পর্যালোচনা।
+          </li>
+          <li>
+            <a href="{% url 'training:instance-list' %}">ব্যাচ / ইনস্ট্যান্স</a> — নির্ধারিত সেশন ও উপস্থিতি।
+          </li>
+          <li>
+            <strong>সার্ভিস দিন:</strong> কোনো স্বেচ্ছাসেবক প্রশিক্ষণ ব্যাচে নথিভুক্ত হলে,
+            ইনস্ট্যান্সের <strong>শুরুর তারিখ</strong> থেকে <strong>শেষ তারিখ</strong> পর্যন্ত অন্তর্ভুক্ত ক্যালেন্ডার দিন
+            তাদের সার্ভিস লগে <strong>Training days</strong> হিসেবে গণ্য হয় (Office, QRT ও Bandobust-এর পাশাপাশি)।
+            প্রশিক্ষণের দিন মাসিক CSV-তে <em>লিখা হয় না</em> — সেগুলো ব্যাচ রেকর্ড থেকে আসে।
+            একই ক্যালেন্ডার দিনে দ্বিগুণ মজুরি এড়াতে সেই মাসের Office/QRT CSV দিন কমান।
+          </li>
+          {% if request.user.is_authenticated and request.user.is_unit_in_charge and request.user.unit %}
+            <li>
+              আপনার ইউনিট: <a href="{% url 'training:training-unit-summary' request.user.unit.pk %}">আমার ইউনিট প্রশিক্ষণ সারাংশ</a>।
+            </li>
+          {% endif %}
+        </ul>
+        <h3 class="h6 text-info mb-2">
+          <i class="fas fa-id-card" aria-hidden="true"></i> ৮. কর্মী বিবরণ ব্যবস্থাপনা
+        </h3>
+        <ul class="mb-0">
+          <li>
+            <a href="{% url 'personnel:unit-list' %}">ইউনিট / জেলা</a> — সংস্থার কাঠামো।
+          </li>
+          <li>
+            <a href="{% url 'personnel:volunteer-list' %}">স্বেচ্ছাসেবক</a> — খুঁজুন, ফিল্টার করুন, বিস্তারিত পৃষ্ঠা খুলুন।
+          </li>
+          <li>
+            <strong>রোস্টার (Admin বা সেই স্বেচ্ছাসেবকের ইউনিটের UIC):</strong> বিস্তারিত পৃষ্ঠার মোডাল দিয়ে
+            <strong>ডি-রোস্টার</strong> (কার্যকর তারিখ + কারণ বাধ্যতামূলক; নিষ্ক্রিয় করে) বা
+            <strong>পুনঃনিয়োগ</strong> (সক্রিয় রোস্টারে ফেরায় এবং ডি-রোস্টার অডিট ফিল্ড মুছে)।
+          </li>
+          <li>
+            যোগাযোগ, ইউনিট অ্যাসাইনমেন্ট ও ভূমিকার তথ্য আপডেট রাখুন যাতে ডিসপ্যাচ ও প্রশিক্ষণ ভিউ নির্ভরযোগ্য থাকে।
+          </li>
+          <li>
+            নিজের প্রোফাইল: ইউজার মেনুতে <strong>My Profile</strong> (অ্যাকাউন্ট সেটিংস Users-এর অধীনে)।
+          </li>
+        </ul>
+      </div>
+      <div class="card-footer bg-light">
+        <div class="d-flex gap-2 flex-wrap">
+          <a href="{% url 'personnel:volunteer-list' %}"
+             class="btn btn-sm btn-info text-white">
+            <i class="fas fa-users" aria-hidden="true"></i> স্বেচ্ছাসেবক
+          </a>
+          <a href="{% url 'training:training-list' %}"
+             class="btn btn-sm btn-outline-info">
+            <i class="fas fa-graduation-cap" aria-hidden="true"></i> প্রশিক্ষণ
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-4 mb-4">
+  <div class="col-12">
+    <div class="card shadow border-warning">
+      <div class="card-header bg-warning text-dark">
+        <h2 class="h5 mb-0">
+          <i class="fas fa-user-shield" aria-hidden="true"></i> ৯. অ্যাডমিন কাজ
+        </h2>
+      </div>
+      <div class="card-body">
+        <p class="text-muted mb-3">
+          এই লিঙ্কগুলো <strong>superuser</strong> ও <strong>admin role</strong> ব্যবহারকারীদের জন্য।
+          Django অ্যাডমিন ইন্টারফেস এবং ব্যবহারকারী ও ইউনিটের বাল্ক ব্যবস্থাপনা এর আওতায়।
+        </p>
+        <div class="row g-3">
+          <div class="col-md-4">
+            <h3 class="h6 mb-2">Django Admin</h3>
+            <ul class="mb-0">
+              <li>
+                <a href="{% url 'admin:index' %}">অ্যাডমিন হোম</a> — সব মডেল (ঘটনা, সরঞ্জাম, প্রশিক্ষণ ইত্যাদি)।
+              </li>
+              <li>ওয়েব UI-এর চেয়ে দ্রুত হলে changelist দিয়ে খুঁজুন, ফিল্টার করুন ও বাল্ক এডিট করুন।</li>
+            </ul>
+          </div>
+          <div class="col-md-4">
+            <h3 class="h6 mb-2">ব্যবহারকারী ও অ্যাক্সেস</h3>
+            <ul class="mb-0">
+              <li>
+                <a href="{% url 'admin:users_user_changelist' %}">ইউজার ম্যানেজমেন্ট</a> — অ্যাকাউন্ট, ভূমিকা, স্টাফ ফ্ল্যাগ।
+              </li>
+              <li>
+                প্রক্রিয়া অনুযায়ী Django ইউজার ও স্বেচ্ছাসেবক মিলিয়ে রাখুন; পাসওয়ার্ড রিসেট ও ইমেইল যাচাই করুন।
+              </li>
+            </ul>
+          </div>
+          <div class="col-md-4">
+            <h3 class="h6 mb-2">সংগঠন</h3>
+            <ul class="mb-0">
+              <li>
+                <a href="{% url 'admin:personnel_unit_changelist' %}">ইউনিট ম্যানেজমেন্ট</a> — জেলা / ইউনিট অনুক্রম।
+              </li>
+              <li>কাঠামোগত পরিবর্তনের পর ইনভেন্টরি ও প্রশিক্ষণ সারাংশ যাচাই করুন যাতে ড্যাশবোর্ড বাস্তবের সাথে মেলে।</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="card-footer bg-light">
+        <a href="{% url 'admin:index' %}" class="btn btn-sm btn-warning">
+          <i class="fas fa-cog" aria-hidden="true"></i> Django Admin খুলুন
+        </a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="accordion mb-4" id="workflowReferenceAccordionBn">
+  <div class="accordion-item">
+    <h2 class="accordion-header" id="headingRolesBn">
+      <button class="accordion-button collapsed"
+              type="button"
+              data-bs-toggle="collapse"
+              data-bs-target="#collapseRolesBn"
+              aria-expanded="false"
+              aria-controls="collapseRolesBn">
+        <i class="fas fa-theater-masks me-2" aria-hidden="true"></i> সাধারণত কে কী করেন
+      </button>
+    </h2>
+    <div id="collapseRolesBn"
+         class="accordion-collapse collapse"
+         aria-labelledby="headingRolesBn"
+         data-bs-parent="#workflowReferenceAccordionBn">
+      <div class="accordion-body">
+        <ul class="mb-0">
+          <li>
+            <strong>স্বেচ্ছাসেবক:</strong> ঘটনার লগ (পঠন), আপনার জন্য দৃশ্যমান প্রশিক্ষণ প্রোগ্রাম, নিজের প্রোফাইল।
+          </li>
+          <li>
+            <strong>ইউনিট ইন-চার্জ:</strong> ঘটনা লগ, ইনসিডেন্ট রিপোর্ট, ইউনিট ইনভেন্টরি/লগ, নিজ ইউনিটের মাসিক অফিস-ডিউটি CSV, নিজ ইউনিটের ডি-রোস্টার/পুনঃনিয়োগ, ইউনিট প্রশিক্ষণ সারাংশ।
+          </li>
+          <li>
+            <strong>অ্যাডমিন:</strong> উপরের সব কিছু + বৈশ্বিক প্রশিক্ষণ কভারেজ, সরঞ্জাম যোগ, অফিস-ডিউটি স্ট্যাটাস ও UIC ইমেইল টুল, সব সরঞ্জাম ভিউ, Django Admin, ইউজার, ইউনিট।
+          </li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="accordion-item">
+    <h2 class="accordion-header" id="headingOrderBn">
+      <button class="accordion-button collapsed"
+              type="button"
+              data-bs-toggle="collapse"
+              data-bs-target="#collapseOrderBn"
+              aria-expanded="false"
+              aria-controls="collapseOrderBn">
+        <i class="fas fa-sort-amount-down me-2" aria-hidden="true"></i> চলমান ঘটনায় প্রস্তাবিত ক্রম
+      </button>
+    </h2>
+    <div id="collapseOrderBn"
+         class="accordion-collapse collapse"
+         aria-labelledby="headingOrderBn"
+         data-bs-parent="#workflowReferenceAccordionBn">
+      <div class="accordion-body">
+        <ol class="mb-0">
+          <li>
+            ঘটনা লগ করুন ও সম্পদ ডিসপ্যাচ করুন (<a href="{% url 'incidents:incident-dispatch' %}">ঘটনা লগ করুন</a>)।
+          </li>
+          <li>
+            <a href="{% url 'incidents:incident-list' %}">সব ঘটনা</a>-তে এন্ট্রি পর্যবেক্ষণ করুন; প্রয়োজনে বিস্তারিত খুলুন।
+          </li>
+          <li>
+            স্ট্যান্ড-ডাউনের পর সেই ঘটনার পৃষ্ঠায় বিবরণ ও সংযুক্তিসহ <strong>Incident Report</strong> সম্পূর্ণ করুন।
+          </li>
+          <li>কোনো সরঞ্জাম ক্ষতিগ্রস্ত, খরচ বা পরবর্তী মোতায়েনের আগে সার্ভিস দরকার হলে মেনটেন্যান্স আপডেট করুন।</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+  <div class="accordion-item">
+    <h2 class="accordion-header" id="headingFleetBn">
+      <button class="accordion-button collapsed"
+              type="button"
+              data-bs-toggle="collapse"
+              data-bs-target="#collapseFleetBn"
+              aria-expanded="false"
+              aria-controls="collapseFleetBn">
+        <i class="fas fa-truck me-2" aria-hidden="true"></i> ফ্লিট (যানবাহন)
+      </button>
+    </h2>
+    <div id="collapseFleetBn"
+         class="accordion-collapse collapse"
+         aria-labelledby="headingFleetBn"
+         data-bs-parent="#workflowReferenceAccordionBn">
+      <div class="accordion-body">
+        <p class="mb-2">যানবাহন ঘটনা ডিসপ্যাচের সময় বরাদ্দ হয়। দৈনন্দিন ফ্লিট রেকর্ড:</p>
+        <ul class="mb-0">
+          <li>
+            <a href="{% url 'fleet:vehicle-list' %}">সব যানবাহন</a> — মাস্টার তালিকা ও প্রতিটি যানের বিবরণ।
+          </li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-md-6">
+    <div class="alert alert-success border shadow-sm mb-0">
+      <div class="d-flex align-items-start gap-2">
+        <i class="fas fa-check-circle mt-1" aria-hidden="true"></i>
+        <div>
+          <h3 class="h6 mb-1">দৈনিক / সাপ্তাহিক চেকলিস্ট</h3>
+          <p class="mb-0 small">
+            অফিস ডিউটি সঠিকভাবে শুরু/শেষ → <a href="{% url 'incidents:incident-list' %}" class="alert-link">খোলা ঘটনা</a> একনজরে দেখুন →
+            <a href="{% url 'equipment:equipment-overdue' %}" class="alert-link">বকেয়া রক্ষণাবেক্ষণ</a> স্ক্যান করুন →
+            ক্যালেন্ডারের প্রশিক্ষণ ইনস্ট্যান্স মাঠের বাস্তবতার সাথে মিলছে কিনা নিশ্চিত করুন।
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-6">
+    <div class="alert alert-warning border shadow-sm mb-0">
+      <div class="d-flex align-items-start gap-2">
+        <i class="fas fa-exclamation-triangle mt-1" aria-hidden="true"></i>
+        <div>
+          <h3 class="h6 mb-1">ঘটনা বন্ধ করার আগে</h3>
+          <p class="mb-0 small">
+            ইনসিডেন্ট রিপোর্ট জমা → সরঞ্জামের স্ট্যাটাস আপডেট → স্বেচ্ছাসেবকদের ডিউটি রেকর্ড সঠিক →
+            প্রয়োজনে ফলো-আপ প্রশিক্ষণ বা অ্যাডমিন নোট Admin-এ নথিভুক্ত।
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

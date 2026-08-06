@@ -140,7 +140,7 @@ class BandobustCreateView(BandobustCreateRequiredMixin, LoginRequiredMixin, View
             data=data,
             unit=self._selected_unit(data),
             allow_unit_selection=is_bandobust_admin(self.request.user),
-            statewide_volunteers=is_bandobust_admin(self.request.user),
+            statewide_resources=is_bandobust_admin(self.request.user),
             is_edit=False,
         )
 
@@ -237,7 +237,7 @@ class BandobustEditView(LoginRequiredMixin, View):
             instance=self.duty,
             unit=self.duty.unit,
             allow_unit_selection=False,
-            statewide_volunteers=is_bandobust_admin(self.request.user),
+            statewide_resources=is_bandobust_admin(self.request.user),
             is_edit=True,
             exclude_volunteer_ids=assigned_vol_ids,
             exclude_equipment_ids=allocated_eq_ids,

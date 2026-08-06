@@ -85,6 +85,56 @@ class TestBandobustCreateAndLock:
         assignment = BandobustAssignment.objects.get(bandobust=duty, volunteer=vol_b)
         assert assignment.assigned_by_id == admin.pk
 
+    def test_admin_may_assign_equipment_from_other_unit(self):
+        """Admin statewide equipment pool — owning unit A, gear from unit B."""
+        from civil_defence_app.equipment.models import BandobustEquipment
+        from civil_defence_app.incidents.tests.factories import EquipmentFactory
+
+        unit_a = UnitFactory.create(name="Bandobust Equip Own")
+        unit_b = UnitFactory.create(name="Bandobust Equip Other")
+        admin = AdminUserFactory.create()
+        vol = VolunteerFactory.create(unit=unit_a, is_active=True)
+        equip_b = EquipmentFactory.create(unit=unit_b, status="OK")
+        r = _login(admin).post(
+            self.create_url,
+            {
+                "unit": unit_a.pk,
+                "title": "HQ multi-unit gear",
+                "start_date": "2026-05-10",
+                "end_date": "2026-05-11",
+                "volunteers": [str(vol.pk)],
+                "equipment_items": [str(equip_b.pk)],
+            },
+        )
+        assert r.status_code == 302
+        duty = BandobustDuty.objects.get(title="HQ multi-unit gear")
+        assert BandobustEquipment.objects.filter(
+            bandobust=duty,
+            equipment=equip_b,
+        ).exists()
+
+    def test_uic_cannot_assign_equipment_outside_managed_tree(self):
+        from civil_defence_app.incidents.tests.factories import EquipmentFactory
+
+        unit = UnitFactory.create()
+        other = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit)
+        vol = VolunteerFactory.create(unit=unit, is_active=True)
+        foreign_equip = EquipmentFactory.create(unit=other, status="OK")
+        r = _login(uic).post(
+            self.create_url,
+            {
+                "title": "Gear out of scope",
+                "start_date": "2026-06-10",
+                "end_date": "2026-06-11",
+                "volunteers": [str(vol.pk)],
+                "equipment_items": [str(foreign_equip.pk)],
+            },
+        )
+        # Invalid equipment PK → form redisplays (200), duty not created.
+        assert r.status_code == 200
+        assert not BandobustDuty.objects.filter(title="Gear out of scope").exists()
+
     def test_uic_cannot_assign_volunteer_outside_managed_tree(self):
         unit = UnitFactory.create()
         other = UnitFactory.create()

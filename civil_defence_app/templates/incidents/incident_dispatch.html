@@ -127,7 +127,10 @@
                     {{ form.unit.label }} <span class="text-danger">*</span>
                   </label>
                   {{ form.unit }}
-                  <div class="form-text">Selecting a unit reloads its responders, equipment, and vehicles.</div>
+                <div class="form-text">
+                  Selecting a unit sets the owning unit. Admins may pick volunteers,
+                  equipment, and vehicles from any unit statewide.
+                </div>
                   {% if form.unit.errors %}
                     <div class="invalid-feedback d-block">
                       {% for e in form.unit.errors %}{{ e }}{% endfor %}
@@ -246,7 +249,7 @@
                   </div>
                 {% endif %}
                 {% if not form.equipment_items.field.queryset.exists %}
-                  <div class="alert alert-warning py-1 px-2 mt-1 small">No functional equipment found for your unit.</div>
+                  <div class="alert alert-warning py-1 px-2 mt-1 small">No functional equipment found in scope.</div>
                 {% endif %}
               </div>
               <div>
@@ -262,7 +265,7 @@
                   </div>
                 {% endif %}
                 {% if not form.vehicles.field.queryset.exists %}
-                  <div class="alert alert-warning py-1 px-2 mt-1 small">No available vehicles found for your unit.</div>
+                  <div class="alert alert-warning py-1 px-2 mt-1 small">No available vehicles found in scope.</div>
                 {% endif %}
               </div>
             </div>
@@ -298,9 +301,9 @@
   <script>
     (function() {
       /*
-       * Admins establish the owning unit before selecting equipment/vehicles.
-       * Volunteer search is statewide for Admin (AJAX), so unit reload mainly
-       * refreshes gear querysets.
+       * Admins establish the owning unit for the incident record.
+       * Volunteers / equipment / vehicles are statewide for Admin, so the
+       * unit reload is optional context rather than a resource filter.
        */
       var unitSelect = document.getElementById("id_unit");
       if (unitSelect) {

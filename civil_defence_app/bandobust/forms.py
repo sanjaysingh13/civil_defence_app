@@ -2,12 +2,11 @@
 Bandobust forms — create/edit detailment with volunteers and equipment.
 
 Volunteer selection uses a ModelMultipleChoiceField backed by autocomplete
-chips in the template (same pattern as Training). Equipment is optional and
-scoped to the owning unit plus descendants.
+chips in the template (same pattern as Training).
 
-Volunteer pool:
-  - Admin (``statewide_volunteers=True``): every active volunteer statewide.
-  - UIC: owning unit + descendants (``managed_unit_ids``).
+Resource pools (``statewide_resources`` / Admin):
+  - Volunteers, equipment: every active / functional item statewide.
+UIC: owning unit + descendants (``managed_unit_ids``).
 """
 
 from django import forms
@@ -17,6 +16,7 @@ from django.utils.translation import gettext_lazy as _
 from civil_defence_app.equipment.models import Equipment
 from civil_defence_app.personnel.models import Unit
 from civil_defence_app.personnel.models import Volunteer
+from civil_defence_app.personnel.resource_scope import functional_equipment_queryset
 
 from .models import BandobustDuty
 
@@ -56,7 +56,10 @@ class BandobustDutyForm(forms.ModelForm):
         queryset=Equipment.objects.none(),
         required=False,
         label=_("Equipment (optional)"),
-        help_text=_("Select functional equipment from units you manage."),
+        help_text=_(
+            "Select functional equipment. Admins may pick any unit statewide; "
+            "Unit In-Charge sees their unit and subunits."
+        ),
         widget=forms.SelectMultiple(
             attrs={
                 "class": "form-select",
@@ -101,24 +104,27 @@ class BandobustDutyForm(forms.ModelForm):
         *args,
         unit=None,
         allow_unit_selection=False,
-        statewide_volunteers=False,
+        statewide_resources=False,
+        statewide_volunteers=None,
         is_edit=False,
         exclude_volunteer_ids=None,
         exclude_equipment_ids=None,
         **kwargs,
     ):
         """
-        Scope equipment to ``unit`` (+ descendants); volunteers by Admin/UIC rule.
+        Scope volunteers and equipment by Admin/UIC rule.
 
-        ``statewide_volunteers`` (Admin) opens the volunteer pool statewide while
-        equipment stays on the owning unit tree. ``is_edit`` relaxes the
-        “at least one volunteer” rule. Exclude IDs skip people / gear already
-        allocated on edit.
+        ``statewide_resources`` (Admin) opens both pools statewide. UIC uses
+        the owning unit's managed tree. ``is_edit`` relaxes the “at least one
+        volunteer” rule. Exclude IDs skip people / gear already on the duty.
         """
         super().__init__(*args, **kwargs)
         self._is_edit = is_edit
         self._unit = unit
-        self._statewide_volunteers = statewide_volunteers
+        # Prefer statewide_resources; accept legacy statewide_volunteers alias.
+        if statewide_volunteers is not None:
+            statewide_resources = statewide_volunteers
+        self._statewide_resources = statewide_resources
         self._managed_unit_ids = unit.managed_unit_ids() if unit is not None else []
 
         if allow_unit_selection:
@@ -129,7 +135,7 @@ class BandobustDutyForm(forms.ModelForm):
 
         # Volunteer queryset: Admin = all active; UIC = managed tree.
         # ModelMultipleChoiceField re-validates posted PKs against this queryset.
-        if self._statewide_volunteers:
+        if self._statewide_resources:
             vol_qs = (
                 Volunteer.objects.filter(is_active=True)
                 .select_related("unit")
@@ -151,14 +157,14 @@ class BandobustDutyForm(forms.ModelForm):
             vol_qs = vol_qs.exclude(pk__in=exclude_volunteer_ids)
         self.fields["volunteers"].queryset = vol_qs
 
-        if unit is not None:
-            eq_qs = Equipment.objects.filter(
-                unit_id__in=self._managed_unit_ids,
-                status="OK",
-            ).order_by("unit__name", "category", "name")
-            if exclude_equipment_ids:
-                eq_qs = eq_qs.exclude(pk__in=exclude_equipment_ids)
-            self.fields["equipment_items"].queryset = eq_qs
+        # Equipment: same Admin statewide / UIC managed-tree rule.
+        eq_qs = functional_equipment_queryset(
+            statewide=self._statewide_resources,
+            unit=unit,
+        )
+        if exclude_equipment_ids:
+            eq_qs = eq_qs.exclude(pk__in=exclude_equipment_ids)
+        self.fields["equipment_items"].queryset = eq_qs
 
         if is_edit:
             self.fields["volunteers"].label = _("Additional volunteers (optional)")
@@ -171,8 +177,8 @@ class BandobustDutyForm(forms.ModelForm):
         Validate date order and require ≥1 volunteer on create.
 
         Model.clean also checks dates; we surface the same rule here so the
-        form shows field errors before save. Volunteer PKs are already limited
-        by the ModelMultipleChoiceField queryset (Admin/UIC scope).
+        form shows field errors before save. Volunteer / equipment PKs are
+        already limited by ModelMultipleChoiceField querysets (Admin/UIC scope).
         """
         cleaned = super().clean()
         start = cleaned.get("start_date")

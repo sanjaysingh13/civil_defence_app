@@ -103,10 +103,10 @@ class IncidentDispatchForm(forms.ModelForm):
         Incident model; the view creates IncidentEquipment / IncidentVehicle
         rows after the Incident is saved.
 
-      - ``__init__`` receives ``unit=`` from the view to scope equipment and
-        vehicles querysets.  Volunteer pick-lists use ``statewide_volunteers``:
-        Admin → every active volunteer in the State; UIC → owning unit tree.
-        The template autocomplete hits ``personnel:volunteer-search`` (AJAX).
+      - ``__init__`` receives ``unit=`` from the view. ``statewide_resources``
+        (Admin) opens volunteers, equipment, and vehicles statewide; UIC stays
+        on the owning unit's managed tree. Volunteer autocomplete hits
+        ``personnel:volunteer-search`` (AJAX).
 
     Widget choices:
       - Equipment and vehicles use SelectMultiple list-boxes (Ctrl/Cmd multi-select).
@@ -129,7 +129,8 @@ class IncidentDispatchForm(forms.ModelForm):
         required=False,
         label=_("Equipment to Deploy (optional)"),
         help_text=_(
-            "Select one or more functional equipment items from units you manage."
+            "Select functional equipment. Admins may pick any unit statewide; "
+            "Unit In-Charge sees their unit and subunits."
         ),
         widget=forms.SelectMultiple(
             attrs={
@@ -145,7 +146,10 @@ class IncidentDispatchForm(forms.ModelForm):
         queryset=Vehicle.objects.none(),
         required=False,
         label=_("Vehicles to Dispatch (optional)"),
-        help_text=_("Select one or more available vehicles from units you manage."),
+        help_text=_(
+            "Select available vehicles. Admins may pick any unit statewide; "
+            "Unit In-Charge sees their unit and subunits."
+        ),
         widget=forms.SelectMultiple(
             attrs={
                 "class": "form-select",
@@ -209,28 +213,32 @@ class IncidentDispatchForm(forms.ModelForm):
         *args,
         unit=None,
         allow_unit_selection: bool = False,
-        statewide_volunteers: bool = False,
+        statewide_resources: bool = False,
+        # Legacy alias — same as statewide_resources (volunteers + gear + fleet).
+        statewide_volunteers: bool | None = None,
         **kwargs,
     ):
         """
-        Override __init__ to inject the owning unit and filter resource
-        querysets to that unit plus its descendants.
+        Override __init__ to inject the owning unit and filter resource querysets.
 
         Parameters
         ----------
         unit : personnel.Unit | None
             Owning unit for the incident (UIC home unit, or Admin pick).
-            Equipment/vehicles expand via ``unit.managed_unit_ids()``.
-        statewide_volunteers : bool
-            When True (Admin), volunteer selection is every active volunteer
-            in the State. When False (UIC), volunteers follow the managed tree.
+        statewide_resources : bool
+            When True (Admin), volunteers, equipment, and vehicles are statewide.
+            When False (UIC), all three follow the owning unit's managed tree.
         """
         # Call the parent __init__ first so self.fields is populated.
         super().__init__(*args, **kwargs)
 
         self._allow_unit_selection = allow_unit_selection
-        # Admin HQ operators may enrol responders from any unit statewide.
-        self._statewide_volunteers = statewide_volunteers
+        # Prefer the new name; accept statewide_volunteers for older call sites.
+        if statewide_volunteers is not None:
+            statewide_resources = statewide_volunteers
+        self._statewide_resources = statewide_resources
+        # Keep alias used by volunteer helpers written against the old flag.
+        self._statewide_volunteers = statewide_resources
         if allow_unit_selection:
             self.fields["unit"].required = True
             if unit is not None:
@@ -238,26 +246,29 @@ class IncidentDispatchForm(forms.ModelForm):
         else:
             self.fields.pop("unit")
 
-        # Owning unit is required for the Incident.unit FK and for equipment /
-        # vehicle querysets. Responders may still come from outside that tree
-        # when ``statewide_volunteers`` is True.
+        # Owning unit is required for the Incident.unit FK. Resource pick-lists
+        # expand statewide for Admin; UIC uses this unit's managed tree.
         self._unit = unit
-        # Cache the managed pk list once so equipment/vehicle filters and UIC
-        # volunteer scope share the same tree walk.
+        # Cache the managed pk list once so UIC volunteer / equipment / vehicle
+        # filters share the same tree walk.
         self._managed_unit_ids = unit.managed_unit_ids() if unit is not None else []
 
-        if unit:
-            # Equipment that is functional (status="OK") — don't show items under repair.
-            # ``unit_id__in`` includes child units when ``unit`` is a parent HQ.
-            self.fields["equipment_items"].queryset = Equipment.objects.filter(
-                unit_id__in=self._managed_unit_ids,
-                status="OK",
-            ).order_by("unit__name", "category", "name")
-            # Only AVAILABLE vehicles — deployed or maintenance vehicles can't be sent.
-            self.fields["vehicles"].queryset = Vehicle.objects.filter(
-                unit_id__in=self._managed_unit_ids,
-                status="AVAILABLE",
-            ).order_by("unit__name", "vehicle_type", "registration_no")
+        from civil_defence_app.personnel.resource_scope import (
+            available_vehicles_queryset,
+        )
+        from civil_defence_app.personnel.resource_scope import (
+            functional_equipment_queryset,
+        )
+
+        # Admin: statewide OK/AVAILABLE pools. UIC: managed tree (empty if no unit).
+        self.fields["equipment_items"].queryset = functional_equipment_queryset(
+            statewide=self._statewide_resources,
+            unit=unit,
+        )
+        self.fields["vehicles"].queryset = available_vehicles_queryset(
+            statewide=self._statewide_resources,
+            unit=unit,
+        )
 
         # Pre-populate start_time with the current local time so the user
         # doesn't have to type it manually for an urgent dispatch.
@@ -274,10 +285,10 @@ class IncidentDispatchForm(forms.ModelForm):
         """
         Active volunteers allowed for this form (no edit-time exclusions).
 
-        Admin (``statewide_volunteers``): every active volunteer.
+        Admin (``statewide_resources``): every active volunteer.
         UIC: owning unit + descendants. Empty when UIC has no unit context.
         """
-        if self._statewide_volunteers:
+        if self._statewide_resources:
             return (
                 Volunteer.objects.filter(is_active=True)
                 .select_related("unit")
@@ -301,7 +312,7 @@ class IncidentDispatchForm(forms.ModelForm):
         )
 
         # Statewide Admin or multi-unit UIC tree → show "Name (Unit)".
-        show_unit = self._statewide_volunteers or len(self._managed_unit_ids) > 1
+        show_unit = self._statewide_resources or len(self._managed_unit_ids) > 1
         return volunteer_autocomplete_label(vol, show_unit=show_unit)
 
     def volunteers_for_dispatch(self):
@@ -468,16 +479,20 @@ class IncidentEditForm(IncidentDispatchForm):
         *args,
         incident=None,
         unit=None,
-        statewide_volunteers: bool = False,
+        statewide_resources: bool = False,
+        statewide_volunteers: bool | None = None,
         **kwargs,
     ):
         self._incident = incident
-        # Forward statewide_volunteers so Admin edit can still add any responder.
+        # Forward statewide_resources so Admin edit can still add any responder /
+        # equipment / vehicle from across the State.
+        if statewide_volunteers is not None:
+            statewide_resources = statewide_volunteers
         super().__init__(
             *args,
             unit=unit,
             allow_unit_selection=False,
-            statewide_volunteers=statewide_volunteers,
+            statewide_resources=statewide_resources,
             **kwargs,
         )
 

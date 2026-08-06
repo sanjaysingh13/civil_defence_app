@@ -266,7 +266,7 @@ class IncidentDispatchView(IncidentCreateRequiredMixin, LoginRequiredMixin, View
             data=data,
             unit=self._selected_unit(data),
             allow_unit_selection=is_incident_admin(self.request.user),
-            statewide_volunteers=is_incident_admin(self.request.user),
+            statewide_resources=is_incident_admin(self.request.user),
         )
 
     def get(self, request, *args, **kwargs):
@@ -395,7 +395,7 @@ class IncidentEditView(LoginRequiredMixin, View):
             instance=incident,
             incident=incident,
             unit=incident.unit,
-            statewide_volunteers=is_incident_admin(self.request.user),
+            statewide_resources=is_incident_admin(self.request.user),
         )
 
     def get(self, request, pk, *args, **kwargs):
