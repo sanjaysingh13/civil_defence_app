@@ -384,6 +384,10 @@ class IncidentAssignment(TimeStampedModel):
     A single incident may involve many volunteers; a volunteer may be deployed
     to multiple incidents over time.  The through-table lets us record the
     volunteer's role in this specific incident.
+
+    TODO: Add deployment_basis (QRT vs extraordinary) when assigning volunteers.
+    Default QRT. Extraordinary = larger force than available QRTs; those days
+    may later count toward days served. Do not implement until product asks.
     """
 
     incident = models.ForeignKey(

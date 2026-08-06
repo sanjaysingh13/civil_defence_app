@@ -96,6 +96,7 @@ LOCAL_APPS = [
     "civil_defence_app.equipment",
     "civil_defence_app.fleet",
     "civil_defence_app.incidents",
+    "civil_defence_app.bandobust",
     "civil_defence_app.personnel",
     "civil_defence_app.training",
     # Your stuff: custom apps go here

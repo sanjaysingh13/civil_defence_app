@@ -101,10 +101,10 @@ EQUIPMENT_TYPE_SEED_DATA: list[dict] = [
         "category":    EquipmentCategory.RESCUE,
         "description": (
             "High-powered circular saw for cutting through concrete, metal shuttering, and "
-            "debris during structural collapse rescues. Monthly maintenance covers blade "
+            "debris during structural collapse rescues. Quarterly maintenance covers blade "
             "sharpness, guard function, lubrication of bearings, and power supply test."
         ),
-        "periodicity": 1,
+        "periodicity": 3,
     },
     {
         "name":        "Bullet Chain Saw",
@@ -848,5 +848,20 @@ class Command(BaseCommand):
                     f"(name mismatch — these remain untyped)."
                 )
             )
+
+        # After types are linked, apply the default first-due schedule for any
+        # item that still has no maintenance logs (1 July 2026 + periodicity).
+        from civil_defence_app.equipment.default_maintenance import (
+            backfill_first_next_due_for_unlogged,
+        )
+
+        self.stdout.write("\nSetting first next_due_date for unlogged items …")
+        due_stats = backfill_first_next_due_for_unlogged(dry_run=False)
+        self.stdout.write(
+            self.style.SUCCESS(
+                f"  → {due_stats['updated']} next_due_date/status rows updated "
+                f"({due_stats['skipped_unchanged']} already correct)."
+            )
+        )
 
         self.stdout.write(self.style.SUCCESS("\nDone."))

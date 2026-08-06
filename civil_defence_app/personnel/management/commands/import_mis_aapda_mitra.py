@@ -21,7 +21,6 @@ Training:
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from django.core.management.base import BaseCommand
@@ -35,7 +34,7 @@ from civil_defence_app.personnel.management.commands.seed_volunteers import (
     normalise_gender,
     parse_date,
 )
-from civil_defence_app.personnel.models import Unit, Volunteer
+from civil_defence_app.personnel.models import Unit, Volunteer, normalize_aadhaar
 from civil_defence_app.training.models import Training, TrainingAttendance, TrainingInstance
 from civil_defence_app.training.parsers import canonical_training_specs
 
@@ -50,13 +49,13 @@ EMERGENCY_COLUMN = "Contact of family, in case of emergency"
 
 
 def norm_aadhar(raw) -> str:
-    """Strip non-digits from Aadhaar; return up to 12 digits."""
-    if raw is None:
-        return ""
-    digits = re.sub(r"\D", "", str(raw))
-    if not digits:
-        return ""
-    return digits[:12]
+    """
+    Return a 12-digit Aadhaar or "" if the value cannot be compressed to 12 digits.
+
+    Kept as a thin wrapper so existing call sites (and tests that import this
+    name) keep working while the real rule lives on the Volunteer model helper.
+    """
+    return normalize_aadhaar(raw)
 
 
 def build_aadhar_index() -> tuple[dict[str, Volunteer], list[str]]:

@@ -82,6 +82,23 @@ def add_months(d: datetime.date, months: int) -> datetime.date:
     return datetime.date(year, month, day)
 
 
+# Programme start date for the first scheduled maintenance cycle.
+# Items with no maintenance logs yet are treated as fit/OK by default; their
+# first next_due_date is this baseline plus the type's periodicity in months
+# (not "overdue because never inspected").
+INITIAL_MAINTENANCE_BASELINE = datetime.date(2026, 7, 1)
+
+
+def first_maintenance_due_date(periodicity_months: int) -> datetime.date:
+    """
+    Compute the first next_due_date for equipment that has never been logged.
+
+    Formula: 1 July 2026 + scheduled_maintenance_periodicity months.
+    Example: monthly (1) → 1 August 2026; quarterly (3) → 1 October 2026.
+    """
+    return add_months(INITIAL_MAINTENANCE_BASELINE, periodicity_months)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # EQUIPMENT TYPE
 #
@@ -437,4 +454,53 @@ class IncidentEquipment(TimeStampedModel):
     def __str__(self) -> str:
         return (
             f"{self.equipment.display_name} × {self.quantity_deployed} → {self.incident.title}"
+        )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# BANDOBUST EQUIPMENT ALLOCATION
+#
+# Same pattern as IncidentEquipment, but for BandobustDuty manpower audit.
+# No return/quantity workflow in the UI for v1 — quantity defaults to 1.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class BandobustEquipment(TimeStampedModel):
+    """Allocation of Equipment to a Bandobust deployment."""
+
+    bandobust = models.ForeignKey(
+        "bandobust.BandobustDuty",
+        verbose_name=_("Bandobust"),
+        on_delete=models.CASCADE,
+        related_name="equipment_allocations",
+    )
+
+    equipment = models.ForeignKey(
+        "equipment.Equipment",
+        verbose_name=_("Equipment"),
+        on_delete=models.PROTECT,
+        related_name="bandobust_allocations",
+    )
+
+    quantity_deployed = models.PositiveIntegerField(
+        _("Quantity Deployed"),
+        default=1,
+    )
+
+    notes = models.TextField(_("Notes"), blank=True, default="")
+
+    class Meta:
+        verbose_name = _("Bandobust Equipment Allocation")
+        verbose_name_plural = _("Bandobust Equipment Allocations")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["bandobust", "equipment"],
+                name="unique_equipment_per_bandobust",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return (
+            f"{self.equipment.display_name} × {self.quantity_deployed} "
+            f"→ {self.bandobust.title}"
         )

@@ -44,6 +44,7 @@ from civil_defence_app.personnel.models import (
     GenderChoice,
     Unit,
     Volunteer,
+    normalize_aadhaar,
 )
 
 
@@ -329,7 +330,7 @@ class Command(BaseCommand):
                 "category":                 normalise_category(getattr(row, "category", None)),
                 "blood_group":              normalise_blood_group(getattr(row, "blood_group", None)),
                 "bank_details":             clean_str(getattr(row, "bank_details", "")),
-                "aadhar_no":                clean_str(getattr(row, "aadhar_no", "")),
+                "aadhar_no":                normalize_aadhaar(getattr(row, "aadhar_no", "")),
                 "hrms_id":                  clean_str(getattr(row, "hrms_id", "")),
                 "swasthya_sathi":           parse_bool(getattr(row, "swasthya_sathi", None)),
                 "dob":                      parse_date(getattr(row, "dob", None)),

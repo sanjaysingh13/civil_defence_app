@@ -177,13 +177,20 @@
                   <th>Role in Incident</th>
                   <th>Notes</th>
                   <th>Assigned by</th>
+                  {# Actions column for Admin / owning UIC / superuser. #}
+                  {% if can_delete_assignments %}
+                    <th class="text-end">Actions</th>
+                  {% endif %}
                 </tr>
               </thead>
               <tbody>
                 {% for a in incident.assignments.all %}
                   <tr>
                     <td class="text-muted">{{ forloop.counter }}</td>
-                    <td class="fw-semibold">{{ a.volunteer.name }}</td>
+                    {# Name links to the volunteer detail page (same pattern as bandobust). #}
+                    <td class="fw-semibold">
+                      <a href="{% url 'personnel:volunteer-detail' a.volunteer.pk %}">{{ a.volunteer.name }}</a>
+                    </td>
                     <td>{{ a.get_role_display }}</td>
                     <td>{{ a.notes|default:"—"|truncatechars:60 }}</td>
                     <td class="text-muted">
@@ -193,6 +200,18 @@
                         —
                       {% endif %}
                     </td>
+                    {% if can_delete_assignments %}
+                      <td class="text-end text-nowrap">
+                        {# Inline POST + CSRF: no confirm page; server re-checks permission. #}
+                        <form method="post"
+                              action="{% url 'incidents:incident-assignment-delete' a.pk %}"
+                              class="d-inline"
+                              onsubmit="return confirm('Remove {{ a.volunteer.name|escapejs }} from this incident?');">
+                          {% csrf_token %}
+                          <button type="submit" class="btn btn-outline-danger btn-sm">Delete</button>
+                        </form>
+                      </td>
+                    {% endif %}
                   </tr>
                 {% endfor %}
               </tbody>

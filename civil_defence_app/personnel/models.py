@@ -20,12 +20,54 @@ object as a string (e.g. in the admin, dropdowns, shell).
 """
 
 import calendar
+import re
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
 from django.db import models
 from django.utils.encoding import iri_to_uri
 from django.utils.translation import gettext_lazy as _
+
+# ─────────────────────────────────────────────────────────────────────────────
+# AADHAAR VALIDATION (MODEL LAYER)
+#
+# UIDAI Aadhaar numbers are exactly 12 digits.  We store them as text (not int)
+# so leading zeros are preserved, but we never keep spaces or other separators.
+# RegexValidator runs only when the field is non-empty if blank=True — Django
+# skips validators for empty values in CharField.clean(), so blank="" stays OK.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Pattern: start of string, exactly twelve digit characters, end of string.
+# No spaces, dashes, or extra digits are allowed after compression.
+AADHAAR_REGEX = r"^\d{12}$"
+
+# Shared validator instance so forms, admin, and Model.full_clean() all reject
+# the same invalid shapes with one clear error message.
+AADHAAR_VALIDATOR = RegexValidator(
+    regex=AADHAAR_REGEX,
+    message=_("Enter exactly 12 digits (no spaces or dashes)."),
+)
+
+
+def normalize_aadhaar(raw) -> str:
+    """
+    Strip non-digits from an Aadhaar-like value.
+
+    Returns the 12-digit string when (and only when) the digits compress to
+    exactly 12.  Anything else — including empty / missing — returns "".
+    Callers use this before save/import so spaced values like
+    "4522 1011 5273" become "452210115273", while garbage is discarded.
+    """
+    # None / missing cells from Excel or CSV should become empty, not "None".
+    if raw is None:
+        return ""
+    # re.sub removes every non-digit (\\D).  str(raw) covers int cells from Excel.
+    digits = re.sub(r"\D", "", str(raw))
+    # Only accept a true Aadhaar length; do not truncate longer digit strings.
+    if len(digits) == 12:
+        return digits
+    return ""
 
 # ─────────────────────────────────────────────────────────────────────────────
 # CHOICES
@@ -111,6 +153,11 @@ class Unit(TimeStampedModel):
 
     The 23 districts loaded from the parquet file each become one Unit row.
     Future units can be added through the admin or management commands.
+
+    Units may form a parent–child tree. A parent Unit In-Charge (for example
+    ``Kolkata, HQ``) owns incidents for their own unit but may dispatch
+    resources and download office-duty CSVs that include every descendant
+    unit. Leaf units (for example ``KOLKATA (CSA)``) stay single-unit scoped.
     """
 
     # The official name of the unit as it appears in the source Excel sheet
@@ -134,6 +181,23 @@ class Unit(TimeStampedModel):
     # Optional free-text description or notes about the unit.
     description = models.TextField(_("Description"), blank=True, default="")
 
+    # Self-referential FK: a parent unit (e.g. HQ) can manage several child
+    # units. ``related_name="children"`` lets you write ``hq.children.all()``.
+    # PROTECT blocks deleting a parent while children still point at it.
+    # null/blank keep ordinary district units as independent roots.
+    parent = models.ForeignKey(
+        "self",
+        verbose_name=_("Parent unit"),
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="children",
+        help_text=_(
+            "Optional parent. A Unit In-Charge of the parent may use "
+            "resources from this unit and its descendants.",
+        ),
+    )
+
     class Meta:
         verbose_name = _("Unit")
         verbose_name_plural = _("Units")
@@ -141,6 +205,77 @@ class Unit(TimeStampedModel):
 
     def __str__(self) -> str:
         return self.name
+
+    def managed_unit_ids(self) -> list[int]:
+        """
+        Return this unit's primary key plus every descendant's pk.
+
+        Walks the tree breadth-first so deep nesting (grandchildren, …) works
+        without recursion limits. Leaf units return ``[self.pk]`` only.
+        """
+        # Start with ourselves — the owning / "home" unit is always in scope.
+        ids: list[int] = [self.pk]
+        seen = {self.pk}
+        # ``frontier`` is the set of parents whose children we have not
+        # expanded yet. Each loop replaces it with the next generation.
+        frontier = [self.pk]
+        while frontier:
+            children = list(
+                Unit.objects.filter(parent_id__in=frontier)
+                .exclude(pk__in=seen)
+                .values_list("pk", flat=True),
+            )
+            if not children:
+                break
+            ids.extend(children)
+            seen.update(children)
+            frontier = children
+        return ids
+
+    def managed_units(self):
+        """
+        QuerySet of this unit and all descendants, ordered by name.
+
+        Use this for form querysets (volunteers, equipment, vehicles) and for
+        combined office-duty CSV generation.
+        """
+        return Unit.objects.filter(pk__in=self.managed_unit_ids()).order_by("name")
+
+    def clean(self):
+        """
+        Reject parent links that would create a cycle in the unit tree.
+
+        Django calls ``clean()`` from ModelForms and ``full_clean()``. Admin
+        saves go through this path, so a mistaken HQ → CSA → HQ loop is
+        blocked before it reaches the database.
+        """
+        super().clean()
+        if self.parent_id is None:
+            return
+        # A unit cannot be its own parent.
+        if self.pk is not None and self.parent_id == self.pk:
+            raise ValidationError({"parent": _("A unit cannot be its own parent.")})
+        # Walk upward from the chosen parent. If we ever meet ``self``, the
+        # new link would close a cycle (e.g. making an ancestor a child).
+        ancestor = self.parent
+        guard = 0
+        while ancestor is not None:
+            if self.pk is not None and ancestor.pk == self.pk:
+                raise ValidationError(
+                    {
+                        "parent": _(
+                            "Cannot set parent: that unit is already a "
+                            "descendant of this unit.",
+                        ),
+                    },
+                )
+            ancestor = ancestor.parent
+            # Hard stop against corrupt existing data with a pre-existing cycle.
+            guard += 1
+            if guard > 100:
+                raise ValidationError(
+                    {"parent": _("Unit parent chain is too deep or cyclic.")},
+                )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -253,14 +388,15 @@ class Volunteer(TimeStampedModel):
 
     # ── Government IDs & Schemes ──────────────────────────────────────────────
 
-    # Aadhaar is a 12-digit national ID.  Stored as string to preserve leading
-    # zeros and spaces.  Some entries have spaces plus extra digits ("1926 0447 0225 0992 3"),
-    # so we allow up to 30 chars.
+    # Aadhaar is a 12-digit national ID.  Stored as a string so leading zeros
+    # survive.  Values must be exactly 12 digits (or blank); spaces/garbage are
+    # stripped or cleared by migration / normalize_aadhaar() before save.
     aadhar_no = models.CharField(
         _("Aadhaar Card No."),
-        max_length=30,
+        max_length=12,
         blank=True,
         default="",
+        validators=[AADHAAR_VALIDATOR],
     )
 
     # HRMS is a government HR management system ID (e.g. "W2017021570").
@@ -377,10 +513,20 @@ class Volunteer(TimeStampedModel):
         ordering = ["unit", "serial_no"]
 
         # Composite uniqueness: a serial number is unique within a unit.
+        # DB-level Aadhaar check mirrors AADHAAR_VALIDATOR so bulk updates
+        # cannot bypass the 12-digit rule (validators alone only run on forms /
+        # full_clean).
         constraints = [
             models.UniqueConstraint(
                 fields=["unit", "serial_no"],
                 name="unique_volunteer_serial_per_unit",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(aadhar_no="")
+                    | models.Q(aadhar_no__regex=AADHAAR_REGEX)
+                ),
+                name="volunteer_aadhar_no_12_digits_or_empty",
             ),
         ]
 
@@ -421,19 +567,33 @@ class Volunteer(TimeStampedModel):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# OFFICE DUTY — MONTHLY AGGREGATE (CSV workflow)
+# MONTHLY DUTY — OFFICE OR QRT (CSV workflow)
 #
-# UICs upload one CSV per unit per calendar month with days worked in office per
-# volunteer. Uniqueness on (volunteer, year, month) keeps repeated uploads
-# idempotent for that volunteer-month.
+# UICs upload one CSV per unit per calendar month with days worked per
+# volunteer and a Nature of Duty code (O = Office, Q = QRT). Uniqueness on
+# (volunteer, year, month) means a volunteer is either Office or QRT that
+# month — never both — and re-uploads upsert the same row.
 # ─────────────────────────────────────────────────────────────────────────────
+
+
+class DutyNature(models.TextChoices):
+    """
+    Nature of monthly duty uploaded via CSV.
+
+    Stored as single-letter codes matching the CSV ``nature_of_duty`` column
+    so operators can fill the template without looking up long labels.
+    """
+
+    OFFICE = "O", _("Office")
+    QRT = "Q", _("QRT")
 
 
 class VolunteerOfficeDutyMonth(TimeStampedModel):
     """
-    Total days a volunteer worked in office during a given calendar month.
+    Total days a volunteer worked Office or QRT duty in a calendar month.
 
     Uniqueness on (volunteer, year, month) so re-uploading a unit CSV upserts.
+    ``nature_of_duty`` distinguishes Office (O) from Quick Response Team (Q).
     """
 
     volunteer = models.ForeignKey(
@@ -444,9 +604,18 @@ class VolunteerOfficeDutyMonth(TimeStampedModel):
     )
     year = models.PositiveSmallIntegerField(_("Year"))
     month = models.PositiveSmallIntegerField(_("Month"))
-    days_worked = models.PositiveSmallIntegerField(_("Days worked in office"))
+    days_worked = models.PositiveSmallIntegerField(_("Days worked"))
+    # O = clerical Office duty; Q = Quick Response Team preparedness duty.
+    # Default O keeps existing rows and older CSVs without the column valid.
+    nature_of_duty = models.CharField(
+        _("Nature of Duty"),
+        max_length=1,
+        choices=DutyNature,
+        default=DutyNature.OFFICE,
+        help_text=_("O = Office duty, Q = QRT duty."),
+    )
     # Stores the UIC or HQ Admin who uploaded the CSV that assigned this
-    # office-duty month. Displayed as "Assigned by" on the volunteer service
+    # monthly duty. Displayed as "Assigned by" on the volunteer service
     # log, matching IncidentAssignment.assigned_by for wage accountability.
     recorded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -456,13 +625,13 @@ class VolunteerOfficeDutyMonth(TimeStampedModel):
         blank=True,
         related_name="recorded_office_duty_months",
         help_text=_(
-            "Unit In-Charge or Admin who assigned this office duty via CSV upload.",
+            "Unit In-Charge or Admin who assigned this monthly duty via CSV upload.",
         ),
     )
 
     class Meta:
-        verbose_name = _("Volunteer office duty (monthly)")
-        verbose_name_plural = _("Volunteer office duty (monthly)")
+        verbose_name = _("Volunteer monthly duty")
+        verbose_name_plural = _("Volunteer monthly duties")
         ordering = ["-year", "-month", "volunteer__name"]
         constraints = [
             models.UniqueConstraint(
@@ -496,8 +665,10 @@ class VolunteerOfficeDutyMonth(TimeStampedModel):
                 )
 
     def __str__(self) -> str:
+        nature = self.get_nature_of_duty_display()
         return (
-            f"{self.volunteer.name} {self.year}-{self.month:02d}: {self.days_worked}d"
+            f"{self.volunteer.name} {self.year}-{self.month:02d}: "
+            f"{self.days_worked}d ({nature})"
         )
 
 

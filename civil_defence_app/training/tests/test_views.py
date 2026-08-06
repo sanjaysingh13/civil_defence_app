@@ -58,6 +58,14 @@ class TestTrainingListView:
         response = _login(uic).get(self.url)
         assert training.name in response.content.decode()
 
+    def test_programme_name_links_to_detail(self):
+        """Programme names on the list must link to the programme detail page."""
+        uic = UICUserFactory.create()
+        training = TrainingFactory.create(name="Linkable Programme")
+        response = _login(uic).get(self.url)
+        detail_url = reverse("training:training-detail", kwargs={"pk": training.pk})
+        assert detail_url in response.content.decode()
+
     def test_admin_instance_count_is_global(self):
         """Admins see batch counts across all organising units."""
         admin = AdminUserFactory.create()
@@ -124,18 +132,102 @@ class TestTrainingProgrammeCreateView:
 
     def test_post_creates_programme(self):
         admin = AdminUserFactory.create()
+        # Formset management fields are required whenever the create template
+        # posts TrainingSyllabusItemFormSet alongside the programme form.
         r = _login(admin).post(
             self.url,
             {
                 "name": "Web-created programme",
                 "training_type": "BASIC",
                 "description": "From test",
+                "objective": "Build rescue skills",
+                "eligibility": "Active volunteers",
+                "duration": "5 days",
+                "syllabus-TOTAL_FORMS": "3",
+                "syllabus-INITIAL_FORMS": "0",
+                "syllabus-MIN_NUM_FORMS": "0",
+                "syllabus-MAX_NUM_FORMS": "1000",
+                "syllabus-0-sl_no": "1",
+                "syllabus-0-subject": "Introduction",
+                "syllabus-0-period_type": "Theory",
+                "syllabus-0-number_of_periods": "2",
+                "syllabus-0-sort_order": "0",
+                "syllabus-1-sl_no": "",
+                "syllabus-1-subject": "",
+                "syllabus-1-period_type": "",
+                "syllabus-1-number_of_periods": "",
+                "syllabus-1-sort_order": "0",
+                "syllabus-2-sl_no": "",
+                "syllabus-2-subject": "",
+                "syllabus-2-period_type": "",
+                "syllabus-2-number_of_periods": "",
+                "syllabus-2-sort_order": "0",
             },
         )
         assert r.status_code == 302
         from civil_defence_app.training.models import Training
+        from civil_defence_app.training.models import TrainingSyllabusItem
 
-        assert Training.objects.filter(name="Web-created programme").exists()
+        programme = Training.objects.get(name="Web-created programme")
+        assert programme.objective == "Build rescue skills"
+        assert programme.eligibility == "Active volunteers"
+        assert programme.duration == "5 days"
+        items = list(TrainingSyllabusItem.objects.filter(training=programme))
+        assert len(items) == 1
+        assert items[0].subject == "Introduction"
+        assert items[0].period_type == "Theory"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# TRAINING PROGRAMME EDIT (Admin only)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestTrainingProgrammeUpdateView:
+
+    def test_admin_gets_200(self):
+        admin = AdminUserFactory.create()
+        training = TrainingFactory.create()
+        url = reverse("training:training-programme-edit", kwargs={"pk": training.pk})
+        r = _login(admin).get(url)
+        assert r.status_code == 200
+
+    def test_uic_gets_403(self):
+        uic = UICUserFactory.create()
+        training = TrainingFactory.create()
+        url = reverse("training:training-programme-edit", kwargs={"pk": training.pk})
+        r = _login(uic).get(url)
+        assert r.status_code == 403
+
+    def test_post_updates_details_and_syllabus(self):
+        admin = AdminUserFactory.create()
+        training = TrainingFactory.create(name="Editable Programme")
+        url = reverse("training:training-programme-edit", kwargs={"pk": training.pk})
+        r = _login(admin).post(
+            url,
+            {
+                "name": "Editable Programme",
+                "training_type": "ADVANCED",
+                "description": "Updated",
+                "objective": "Advanced rescue",
+                "eligibility": "Basic trained",
+                "duration": "10 days",
+                "syllabus-TOTAL_FORMS": "1",
+                "syllabus-INITIAL_FORMS": "0",
+                "syllabus-MIN_NUM_FORMS": "0",
+                "syllabus-MAX_NUM_FORMS": "1000",
+                "syllabus-0-sl_no": "1",
+                "syllabus-0-subject": "Rope work",
+                "syllabus-0-period_type": "Prac",
+                "syllabus-0-number_of_periods": "4",
+                "syllabus-0-sort_order": "0",
+            },
+        )
+        assert r.status_code == 302
+        training.refresh_from_db()
+        assert training.objective == "Advanced rescue"
+        assert training.duration == "10 days"
+        assert training.syllabus_items.count() == 1
+        assert training.syllabus_items.first().subject == "Rope work"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -182,9 +274,47 @@ class TestTrainingInstanceCreateView:
             },
         )
         assert r.status_code == 302
-        inst = TrainingAttendance.objects.get(volunteer=vol).training_instance
+        att = TrainingAttendance.objects.get(volunteer=vol)
+        inst = att.training_instance
         assert inst.unit_id == unit.pk
         assert inst.location == "Community Hall"
+        # Audit: who enrolled this trainee must be the UIC who submitted.
+        assert att.enrolled_by_id == uic.pk
+
+    def test_uic_may_enrol_descendant_unit_volunteer(self):
+        """Parent HQ UIC managed tree includes child-unit volunteers."""
+        hq = UnitFactory.create(name="Training HQ")
+        child = UnitFactory.create(name="Training Child", parent=hq)
+        uic = UICUserFactory.create(unit=hq)
+        training = TrainingFactory.create()
+        vol = VolunteerFactory.create(unit=child, name="Child Trainee")
+        r = _login(uic).post(
+            self.url,
+            {
+                "training": training.pk,
+                "volunteers": [vol.pk],
+            },
+        )
+        assert r.status_code == 302
+        att = TrainingAttendance.objects.get(volunteer=vol)
+        assert att.training_instance.unit_id == hq.pk
+        assert att.enrolled_by_id == uic.pk
+
+    def test_uic_cannot_enrol_unrelated_unit_volunteer(self):
+        unit = UnitFactory.create()
+        other = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit)
+        training = TrainingFactory.create()
+        foreign = VolunteerFactory.create(unit=other)
+        r = _login(uic).post(
+            self.url,
+            {
+                "training": training.pk,
+                "volunteers": [foreign.pk],
+            },
+        )
+        assert r.status_code == 200
+        assert not TrainingAttendance.objects.filter(volunteer=foreign).exists()
 
     def test_admin_post_creates_batch_for_selected_unit(self):
         admin = AdminUserFactory.create()
@@ -242,6 +372,16 @@ class TestVolunteerSearchView:
         assert "UniqueAlphaNameXYZ" in labels
         assert "UniqueBetaNameZZZ" not in labels
 
+    def test_uic_search_includes_descendant_unit(self):
+        hq = UnitFactory.create(name="Search Train HQ")
+        child = UnitFactory.create(name="Search Train Child", parent=hq)
+        uic = UICUserFactory.create(unit=hq)
+        VolunteerFactory.create(unit=child, name="TrainDescendantQQQ")
+        r = _login(uic).get(self.url, {"q": "TrainDescendant"})
+        assert r.status_code == 200
+        labels = " ".join(x["label"] for x in r.json()["results"])
+        assert "TrainDescendantQQQ" in labels
+
     def test_admin_search_sees_all_units(self):
         admin = AdminUserFactory.create()
         ua = UnitFactory.create()
@@ -274,6 +414,49 @@ class TestTrainingDetailView:
         url = reverse("training:training-detail", kwargs={"pk": 999999})
         response = _login(uic).get(url)
         assert response.status_code == 404
+
+    def test_shows_objective_eligibility_duration_and_syllabus(self):
+        """Detail page must render the new programme detail fields and syllabus."""
+        from civil_defence_app.training.models import TrainingSyllabusItem
+
+        uic = UICUserFactory.create()
+        training = TrainingFactory.create(
+            name="Detail Rich Programme",
+            objective="Learn first aid",
+            eligibility="All CD volunteers",
+            duration="3 days",
+        )
+        TrainingSyllabusItem.objects.create(
+            training=training,
+            sl_no="1",
+            subject="CPR",
+            period_type="Theory",
+            number_of_periods="2",
+            sort_order=0,
+        )
+        url = reverse("training:training-detail", kwargs={"pk": training.pk})
+        html = _login(uic).get(url).content.decode()
+        assert "Learn first aid" in html
+        assert "All CD volunteers" in html
+        assert "3 days" in html
+        assert "CPR" in html
+        assert "Theory" in html
+
+    def test_admin_sees_edit_button(self):
+        admin = AdminUserFactory.create()
+        training = TrainingFactory.create()
+        url = reverse("training:training-detail", kwargs={"pk": training.pk})
+        html = _login(admin).get(url).content.decode()
+        edit_url = reverse("training:training-programme-edit", kwargs={"pk": training.pk})
+        assert edit_url in html
+
+    def test_uic_does_not_see_edit_button(self):
+        uic = UICUserFactory.create()
+        training = TrainingFactory.create()
+        url = reverse("training:training-detail", kwargs={"pk": training.pk})
+        html = _login(uic).get(url).content.decode()
+        edit_url = reverse("training:training-programme-edit", kwargs={"pk": training.pk})
+        assert edit_url not in html
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -379,3 +562,174 @@ class TestTrainingInstanceDetailView:
         url = reverse("training:instance-detail", kwargs={"pk": 999999})
         response = _login(uic).get(url)
         assert response.status_code == 404
+
+    def test_attendance_table_shows_enrolled_by(self):
+        """Batch detail must show who enrolled each trainee (assignment audit)."""
+        uic = UICUserFactory.create(name="Enroller UIC Name")
+        instance = TrainingInstanceFactory.create(unit=uic.unit)
+        vol = VolunteerFactory.create(unit=uic.unit, name="Trainee Shown")
+        TrainingAttendance.objects.create(
+            volunteer=vol,
+            training_instance=instance,
+            enrolled_by=uic,
+        )
+        url = reverse("training:instance-detail", kwargs={"pk": instance.pk})
+        html = _login(uic).get(url).content.decode()
+        assert "Trainee Shown" in html
+        assert "Enroller UIC Name" in html
+        assert "Enrolled by" in html
+
+    def test_carousel_shows_photographs(self, settings, tmp_path):
+        """Batch detail must render a Bootstrap carousel when photos exist."""
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from civil_defence_app.training.models import TrainingInstancePhoto
+
+        settings.MEDIA_ROOT = tmp_path
+        uic = UICUserFactory.create()
+        instance = TrainingInstanceFactory.create(unit=uic.unit)
+        # Tiny valid 1x1 PNG so ImageField validation passes in tests.
+        png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
+            b"\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00"
+            b"\x00\x0cIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18"
+            b"\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        TrainingInstancePhoto.objects.create(
+            training_instance=instance,
+            image=SimpleUploadedFile("t.png", png, content_type="image/png"),
+            caption="Drill",
+        )
+        url = reverse("training:instance-detail", kwargs={"pk": instance.pk})
+        html = _login(uic).get(url).content.decode()
+        assert "carousel" in html.lower() or "Drill" in html
+
+
+class TestTrainingInstanceUpdateView:
+    """Edit batch dates/metadata so Training days appear on volunteer service logs."""
+
+    def test_detail_shows_edit_button_for_owning_uic(self):
+        uic = UICUserFactory.create()
+        instance = TrainingInstanceFactory.create(unit=uic.unit)
+        url = reverse("training:instance-detail", kwargs={"pk": instance.pk})
+        html = _login(uic).get(url).content.decode()
+        assert reverse("training:instance-edit", kwargs={"pk": instance.pk}) in html
+        assert "Edit batch" in html
+
+    def test_uic_cannot_edit_other_unit_batch(self):
+        unit_a = UnitFactory.create()
+        unit_b = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit_a)
+        instance = TrainingInstanceFactory.create(unit=unit_b)
+        url = reverse("training:instance-edit", kwargs={"pk": instance.pk})
+        assert _login(uic).get(url).status_code == 403
+
+    def test_admin_can_set_dates(self):
+        from datetime import date
+
+        admin = AdminUserFactory.create()
+        instance = TrainingInstanceFactory.create(
+            start_date=None,
+            end_date=None,
+        )
+        url = reverse("training:instance-edit", kwargs={"pk": instance.pk})
+        r = _login(admin).post(
+            url,
+            {
+                "training": instance.training_id,
+                "unit": instance.unit_id or "",
+                "batch_no": instance.batch_no or "",
+                "location": instance.location or "",
+                "start_date": "2016-02-15",
+                "end_date": "2016-02-19",
+                "instructor": "",
+                "notes": "",
+            },
+        )
+        assert r.status_code == 302
+        instance.refresh_from_db()
+        assert instance.start_date == date(2016, 2, 15)
+        assert instance.end_date == date(2016, 2, 19)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# TRAINING INSTANCE PHOTO MANAGE (Admin / own-unit UIC)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestTrainingInstancePhotoManageView:
+    """Upload and delete photographs for a training batch on the website."""
+
+    # Tiny PNG used across upload tests (ImageField requires a real image).
+    _PNG = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f"
+        b"\x00\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+
+    def test_admin_gets_200(self):
+        admin = AdminUserFactory.create()
+        instance = TrainingInstanceFactory.create()
+        url = reverse("training:instance-photo-manage", kwargs={"pk": instance.pk})
+        assert _login(admin).get(url).status_code == 200
+
+    def test_uic_own_unit_gets_200(self):
+        unit = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit)
+        instance = TrainingInstanceFactory.create(unit=unit)
+        url = reverse("training:instance-photo-manage", kwargs={"pk": instance.pk})
+        assert _login(uic).get(url).status_code == 200
+
+    def test_uic_other_unit_gets_403(self):
+        unit = UnitFactory.create()
+        other = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit)
+        instance = TrainingInstanceFactory.create(unit=other)
+        url = reverse("training:instance-photo-manage", kwargs={"pk": instance.pk})
+        assert _login(uic).get(url).status_code == 403
+
+    def test_upload_creates_photo(self, settings, tmp_path):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from civil_defence_app.training.models import TrainingInstancePhoto
+
+        settings.MEDIA_ROOT = tmp_path
+        admin = AdminUserFactory.create()
+        instance = TrainingInstanceFactory.create()
+        url = reverse("training:instance-photo-manage", kwargs={"pk": instance.pk})
+        fake = SimpleUploadedFile("batch.png", self._PNG, content_type="image/png")
+        r = _login(admin).post(
+            url,
+            {
+                "action": "upload",
+                "caption": "Closing day",
+                "images": fake,
+            },
+        )
+        assert r.status_code == 302
+        photo = TrainingInstancePhoto.objects.get(training_instance=instance)
+        assert photo.caption == "Closing day"
+        assert photo.uploaded_by_id == admin.pk
+
+    def test_delete_removes_selected_photos(self, settings, tmp_path):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from civil_defence_app.training.models import TrainingInstancePhoto
+
+        settings.MEDIA_ROOT = tmp_path
+        admin = AdminUserFactory.create()
+        instance = TrainingInstanceFactory.create()
+        photo = TrainingInstancePhoto.objects.create(
+            training_instance=instance,
+            image=SimpleUploadedFile("old.png", self._PNG, content_type="image/png"),
+            caption="Remove me",
+        )
+        url = reverse("training:instance-photo-manage", kwargs={"pk": instance.pk})
+        r = _login(admin).post(
+            url,
+            {
+                "action": "delete",
+                "photo_ids": [str(photo.pk)],
+            },
+        )
+        assert r.status_code == 302
+        assert not TrainingInstancePhoto.objects.filter(pk=photo.pk).exists()

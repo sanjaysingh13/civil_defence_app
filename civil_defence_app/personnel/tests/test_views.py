@@ -469,20 +469,70 @@ class TestVolunteerReinstateView:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def _csv_bytes_for_volunteers(*vols: Volunteer, days: str = "3") -> bytes:
+def _csv_bytes_for_volunteers(
+    *vols: Volunteer,
+    days: str = "3",
+    nature: str | None = None,
+    include_nature_column: bool = True,
+) -> bytes:
+    """
+    Build a filled monthly-duty CSV for the given volunteers.
+
+    When ``include_nature_column`` is False, omit nature_of_duty so older
+    CSV uploads (defaulting to Office) remain covered by tests.
+    """
     buf = StringIO()
     w = csv.writer(buf)
-    w.writerow(["serial_no", "name", "volunteer_id", "days_worked"])
-    for vol in vols:
-        w.writerow([vol.serial_no or "", vol.name or "", str(vol.pk), days])
+    if include_nature_column:
+        w.writerow(
+            [
+                "serial_no",
+                "name",
+                "volunteer_id",
+                "unit",
+                "days_worked",
+                "nature_of_duty",
+            ],
+        )
+        for vol in vols:
+            w.writerow(
+                [
+                    vol.serial_no or "",
+                    vol.name or "",
+                    str(vol.pk),
+                    vol.unit.name if vol.unit_id else "",
+                    days,
+                    nature if nature is not None else "",
+                ],
+            )
+    else:
+        w.writerow(["serial_no", "name", "volunteer_id", "days_worked"])
+        for vol in vols:
+            w.writerow([vol.serial_no or "", vol.name or "", str(vol.pk), days])
     return buf.getvalue().encode("utf-8")
 
 
-def _csv_bytes_with_rows(rows: list[list[str]]) -> bytes:
+def _csv_bytes_with_rows(
+    rows: list[list[str]],
+    *,
+    include_nature_column: bool = False,
+) -> bytes:
     """Build CSV bytes with explicit rows for edge-case parser tests."""
     buf = StringIO()
     w = csv.writer(buf)
-    w.writerow(["serial_no", "name", "volunteer_id", "days_worked"])
+    if include_nature_column:
+        w.writerow(
+            [
+                "serial_no",
+                "name",
+                "volunteer_id",
+                "unit",
+                "days_worked",
+                "nature_of_duty",
+            ],
+        )
+    else:
+        w.writerow(["serial_no", "name", "volunteer_id", "days_worked"])
     for row in rows:
         w.writerow(row)
     return buf.getvalue().encode("utf-8")
@@ -515,6 +565,7 @@ class TestOfficeDutyMonthlyHubAndDownload:
         assert "text/csv" in r["Content-Type"]
         body = r.content.decode("utf-8-sig")
         assert "volunteer_id" in body
+        assert "nature_of_duty" in body
         assert "S1" in body
 
     def test_uic_download_uses_own_unit(self):
@@ -524,6 +575,47 @@ class TestOfficeDutyMonthlyHubAndDownload:
         q = "dl-year=2026&dl-month=3"
         r = _login(uic).get(f"{self.dl}?{q}")
         assert r.status_code == 200
+
+    def test_parent_uic_download_includes_child_volunteers(self):
+        """
+        HQ Unit In-Charge CSV includes personnel from HQ and every child unit.
+
+        Subunit UICs still download only their own unit's rows.
+        """
+        hq = UnitFactory.create(name="OD HQ")
+        csa = UnitFactory.create(name="OD CSA", parent=hq)
+        nsa = UnitFactory.create(name="OD NSA", parent=hq)
+        hq_vol = VolunteerFactory.create(
+            unit=hq, serial_no="H1", name="HQ Person", is_active=True
+        )
+        csa_vol = VolunteerFactory.create(
+            unit=csa, serial_no="C1", name="CSA Person", is_active=True
+        )
+        nsa_vol = VolunteerFactory.create(
+            unit=nsa, serial_no="N1", name="NSA Person", is_active=True
+        )
+        hq_uic = UICUserFactory.create(unit=hq)
+        csa_uic = UICUserFactory.create(unit=csa)
+
+        hq_body = (
+            _login(hq_uic)
+            .get(f"{self.dl}?dl-year=2026&dl-month=5")
+            .content.decode("utf-8-sig")
+        )
+        assert "unit" in hq_body.splitlines()[0]
+        assert str(hq_vol.pk) in hq_body
+        assert str(csa_vol.pk) in hq_body
+        assert str(nsa_vol.pk) in hq_body
+        assert "OD CSA" in hq_body
+
+        csa_body = (
+            _login(csa_uic)
+            .get(f"{self.dl}?dl-year=2026&dl-month=5")
+            .content.decode("utf-8-sig")
+        )
+        assert str(csa_vol.pk) in csa_body
+        assert str(hq_vol.pk) not in csa_body
+        assert str(nsa_vol.pk) not in csa_body
 
 
 class TestOfficeDutyMonthlyUpload:
@@ -550,6 +642,8 @@ class TestOfficeDutyMonthlyUpload:
         assert r.status_code == 302
         row = VolunteerOfficeDutyMonth.objects.get(volunteer=vol, year=2026, month=6)
         assert row.days_worked == 5
+        # Blank nature_of_duty defaults to Office (O).
+        assert row.nature_of_duty == "O"
         # Wage accountability: the Admin who uploaded the CSV is stored as the assigner.
         assert row.recorded_by == admin
         submission = OfficeDutyMonthSubmission.objects.get(
@@ -558,6 +652,55 @@ class TestOfficeDutyMonthlyUpload:
             month=6,
         )
         assert submission.submitted_by == admin
+
+    def test_upload_qrt_nature_and_legacy_csv_defaults_to_office(self):
+        """
+        Nature Q stores QRT; older CSVs without the column default to Office.
+        Invalid nature is rejected. Re-upload can flip nature on the same month.
+        """
+        from civil_defence_app.personnel.models import DutyNature
+        from civil_defence_app.personnel.office_duty_csv import apply_office_duty_csv_upload
+
+        admin = AdminUserFactory.create()
+        unit = UnitFactory.create()
+        vol = VolunteerFactory.create(unit=unit, serial_no="N1", name="Nat", is_active=True)
+
+        # Legacy CSV (no nature column) → Office.
+        count = apply_office_duty_csv_upload(
+            _csv_bytes_for_volunteers(vol, days="7", include_nature_column=False),
+            unit,
+            2026,
+            1,
+            admin,
+        )
+        assert count == 1
+        row = VolunteerOfficeDutyMonth.objects.get(volunteer=vol, year=2026, month=1)
+        assert row.nature_of_duty == DutyNature.OFFICE
+        assert row.days_worked == 7
+
+        # Explicit Q → QRT.
+        apply_office_duty_csv_upload(
+            _csv_bytes_for_volunteers(vol, days="10", nature="Q"),
+            unit,
+            2026,
+            1,
+            admin,
+        )
+        row.refresh_from_db()
+        assert row.nature_of_duty == DutyNature.QRT
+        assert row.days_worked == 10
+
+        # Invalid nature rejected.
+        from django.core.exceptions import ValidationError
+
+        with pytest.raises(ValidationError, match="nature_of_duty"):
+            apply_office_duty_csv_upload(
+                _csv_bytes_for_volunteers(vol, days="3", nature="X"),
+                unit,
+                2026,
+                2,
+                admin,
+            )
 
     def test_uic_upload_records_uic_as_assigned_by(self):
         """
@@ -588,6 +731,38 @@ class TestOfficeDutyMonthlyUpload:
         row = VolunteerOfficeDutyMonth.objects.get(volunteer=vol, year=2026, month=3)
         assert row.recorded_by == uic
         assert row.days_worked == 8
+
+    def test_parent_uic_upload_accepts_child_volunteers_and_marks_all_units(self):
+        """
+        Combined HQ upload may reference child-unit volunteer_ids and marks
+        submission rows for HQ plus every child unit in the managed tree.
+        """
+        hq = UnitFactory.create(name="Upload HQ")
+        csa = UnitFactory.create(name="Upload CSA", parent=hq)
+        nsa = UnitFactory.create(name="Upload NSA", parent=hq)
+        hq_uic = UICUserFactory.create(unit=hq)
+        hq_vol = VolunteerFactory.create(unit=hq, serial_no="H9", name="HQ Vol")
+        csa_vol = VolunteerFactory.create(unit=csa, serial_no="C9", name="CSA Vol")
+        csv_bytes = _csv_bytes_for_volunteers(hq_vol, csa_vol, days="4")
+        f = SimpleUploadedFile("hq.csv", csv_bytes, content_type="text/csv")
+        r = _login(hq_uic).post(
+            self.upload_url,
+            {
+                "up-year": "2026",
+                "up-month": "7",
+                "up-csv_file": f,
+            },
+        )
+        assert r.status_code == 302
+        assert VolunteerOfficeDutyMonth.objects.get(
+            volunteer=csa_vol, year=2026, month=7
+        ).days_worked == 4
+        submitted_units = set(
+            OfficeDutyMonthSubmission.objects.filter(
+                year=2026, month=7
+            ).values_list("unit_id", flat=True)
+        )
+        assert submitted_units == {hq.pk, csa.pk, nsa.pk}
 
     def test_uic_cannot_assign_office_duty_for_another_unit(self):
         """

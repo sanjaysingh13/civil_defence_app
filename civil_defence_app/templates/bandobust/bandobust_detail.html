@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+
+{% block title %}{{ duty.bandobust_number }} — Bandobust — Civil Defence{% endblock title %}
+
+{% block content %}
+<div class="container py-4">
+  <div class="d-flex align-items-start justify-content-between mb-3 flex-wrap gap-2">
+    <div>
+      <h2 class="mb-0 fw-bold">{{ duty.title }}</h2>
+      <small class="text-muted">
+        {{ duty.bandobust_number|default:"—" }}
+        · {{ duty.unit.name }}
+        {% if duty.is_locked %}
+          · <span class="badge bg-secondary">Locked</span>
+        {% else %}
+          · <span class="badge bg-warning text-dark">Unlocked</span>
+        {% endif %}
+      </small>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      {% if can_edit %}
+        <a href="{% url 'bandobust:bandobust-edit' duty.pk %}" class="btn btn-sm btn-primary">Edit</a>
+      {% endif %}
+      {% if can_unlock %}
+        {% if duty.is_locked %}
+          <form method="post" action="{% url 'bandobust:bandobust-unlock' duty.pk %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-outline-warning">Unlock</button>
+          </form>
+        {% else %}
+          <form method="post" action="{% url 'bandobust:bandobust-lock' duty.pk %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-outline-secondary">Lock</button>
+          </form>
+        {% endif %}
+      {% endif %}
+      {% if can_delete %}
+        <a href="{% url 'bandobust:bandobust-delete' duty.pk %}" class="btn btn-sm btn-outline-danger">Delete</a>
+      {% endif %}
+      <a href="{% url 'bandobust:bandobust-list' %}" class="btn btn-sm btn-outline-secondary">Back to list</a>
+    </div>
+  </div>
+
+  <div class="row g-4">
+    <div class="col-lg-5">
+      <div class="card shadow-sm">
+        <div class="card-header fw-semibold">Deployment</div>
+        <div class="card-body">
+          <dl class="row mb-0 small">
+            <dt class="col-sm-4">Location</dt>
+            <dd class="col-sm-8">{{ duty.location_text|default:"—" }}</dd>
+            <dt class="col-sm-4">Period</dt>
+            <dd class="col-sm-8">
+              {{ duty.start_date|date:"d M Y" }} — {{ duty.end_date|date:"d M Y" }}
+            </dd>
+            <dt class="col-sm-4">Created by</dt>
+            <dd class="col-sm-8">
+              {% if duty.created_by %}
+                {{ duty.created_by.name|default:duty.created_by.get_full_name|default:duty.created_by.username }}
+              {% else %}
+                —
+              {% endif %}
+            </dd>
+          </dl>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-7">
+      <div class="card shadow-sm mb-3">
+        <div class="card-header fw-semibold">
+          Volunteers ({{ duty.assignments.count }})
+        </div>
+        <div class="card-body p-0">
+          <ul class="list-group list-group-flush">
+            {% for a in duty.assignments.all %}
+              <li class="list-group-item d-flex justify-content-between small">
+                <span>
+                  <a href="{% url 'personnel:volunteer-detail' a.volunteer.pk %}">{{ a.volunteer.name }}</a>
+                </span>
+                <span class="text-muted">
+                  {% if a.assigned_by %}
+                    by {{ a.assigned_by.name|default:a.assigned_by.username }}
+                  {% endif %}
+                </span>
+              </li>
+            {% empty %}
+              <li class="list-group-item text-muted small">No volunteers detailed.</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </div>
+      <div class="card shadow-sm">
+        <div class="card-header fw-semibold">
+          Equipment ({{ duty.equipment_allocations.count }})
+        </div>
+        <div class="card-body p-0">
+          <ul class="list-group list-group-flush">
+            {% for ea in duty.equipment_allocations.all %}
+              <li class="list-group-item small">{{ ea.equipment.display_name }}</li>
+            {% empty %}
+              <li class="list-group-item text-muted small">No equipment allocated.</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock content %}

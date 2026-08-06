@@ -58,6 +58,10 @@ urlpatterns = [
         "incident/", include("civil_defence_app.incidents.urls", namespace="incidents")
     ),
     path(
+        "bandobust/",
+        include("civil_defence_app.bandobust.urls", namespace="bandobust"),
+    ),
+    path(
         "personnel/", include("civil_defence_app.personnel.urls", namespace="personnel")
     ),
     path("training/", include("civil_defence_app.training.urls", namespace="training")),

@@ -351,19 +351,31 @@ class TestEquipmentInventorySummary:
 
     def test_overdue_count_in_context(self):
         """
-        Equipment that is functional and has no last_check_date must be counted
-        in the 'overdue' annotation on the unit.
+        Only functional items with next_due_date in the past count as overdue.
+        Never-inspected (null last_check_date) alone does not count.
         """
-        unit  = UnitFactory.create()
-        # Never-inspected functional item counts as overdue.
-        EquipmentFactory.create(unit=unit, is_functional=True, last_check_date=None)
-        # Non-functional item must NOT count as overdue.
-        EquipmentFactory.create(unit=unit, is_functional=False, last_check_date=None)
+        unit = UnitFactory.create()
+        yesterday = datetime.date.today() - datetime.timedelta(days=1)
+        # Past due → overdue.
+        overdue = EquipmentFactory.create(unit=unit, is_functional=True)
+        overdue.next_due_date = yesterday
+        overdue.save(update_fields=["next_due_date"])
+        # No logs / no due date → NOT overdue.
+        EquipmentFactory.create(
+            unit=unit,
+            is_functional=True,
+            last_check_date=None,
+            next_due_date=None,
+        )
+        # Non-functional even with past due → NOT overdue.
+        broken = EquipmentFactory.create(unit=unit, is_functional=False)
+        broken.next_due_date = yesterday
+        broken.save(update_fields=["next_due_date"])
 
-        admin    = AdminUserFactory.create()
+        admin = AdminUserFactory.create()
         response = _login(admin).get(_summary_url())
         matching = [u for u in response.context["units"] if u.pk == unit.pk]
-        assert matching[0].overdue == 1   # only the functional one
+        assert matching[0].overdue == 1
 
     def test_grand_totals_in_context(self):
         """
@@ -623,24 +635,42 @@ class TestEquipmentOverdueView:
         response = _login(admin).get(_overdue_url())
         assert response.status_code == 200
 
-    def test_never_inspected_functional_item_appears(self):
+    def test_never_inspected_without_past_due_excluded(self):
         """
-        A functional item with last_check_date=None (never inspected) must
-        appear in the overdue list.
-
-        This covers condition B in the view: no last_check_date at all.
+        A functional item with no logs (last_check_date=None) and no past
+        next_due_date must NOT appear as overdue. Default starting state is OK.
         """
-        unit  = UnitFactory.create()
-        equip = EquipmentFactory.create(unit=unit, is_functional=True, last_check_date=None)
+        unit = UnitFactory.create()
+        future = datetime.date.today() + datetime.timedelta(days=30)
+        equip = EquipmentFactory.create(
+            unit=unit,
+            is_functional=True,
+            last_check_date=None,
+            next_due_date=future,
+        )
         admin = AdminUserFactory.create()
         response = _login(admin).get(_overdue_url())
-        # The asset tag (unique_id) must appear in the HTML.
-        assert equip.unique_id in response.content.decode()
+        assert equip.unique_id not in response.content.decode()
+
+    def test_never_inspected_null_due_excluded(self):
+        """
+        Null next_due_date (and null last_check_date) must not count as overdue.
+        """
+        unit = UnitFactory.create()
+        equip = EquipmentFactory.create(
+            unit=unit,
+            is_functional=True,
+            last_check_date=None,
+            next_due_date=None,
+        )
+        admin = AdminUserFactory.create()
+        response = _login(admin).get(_overdue_url())
+        assert equip.unique_id not in response.content.decode()
 
     def test_overdue_next_due_date_appears(self):
         """
         A functional item whose next_due_date is in the past must appear in
-        the overdue list.  This covers condition A.
+        the overdue list.
         """
         unit  = UnitFactory.create()
         equip = EquipmentFactory.create(unit=unit, is_functional=True)
@@ -693,8 +723,13 @@ class TestEquipmentOverdueView:
         """
         unit_a = UnitFactory.create()
         unit_b = UnitFactory.create()
-        equip_a = EquipmentFactory.create(unit=unit_a, is_functional=True, last_check_date=None)
-        equip_b = EquipmentFactory.create(unit=unit_b, is_functional=True, last_check_date=None)
+        yesterday = datetime.date.today() - datetime.timedelta(days=1)
+        equip_a = EquipmentFactory.create(unit=unit_a, is_functional=True)
+        equip_a.next_due_date = yesterday
+        equip_a.save(update_fields=["next_due_date"])
+        equip_b = EquipmentFactory.create(unit=unit_b, is_functional=True)
+        equip_b.next_due_date = yesterday
+        equip_b.save(update_fields=["next_due_date"])
 
         uic_a = UICUserFactory.create(unit=unit_a)
         response = _login(uic_a).get(_overdue_url())
@@ -709,8 +744,13 @@ class TestEquipmentOverdueView:
         """
         unit_a = UnitFactory.create()
         unit_b = UnitFactory.create()
-        equip_a = EquipmentFactory.create(unit=unit_a, is_functional=True, last_check_date=None)
-        equip_b = EquipmentFactory.create(unit=unit_b, is_functional=True, last_check_date=None)
+        yesterday = datetime.date.today() - datetime.timedelta(days=1)
+        equip_a = EquipmentFactory.create(unit=unit_a, is_functional=True)
+        equip_a.next_due_date = yesterday
+        equip_a.save(update_fields=["next_due_date"])
+        equip_b = EquipmentFactory.create(unit=unit_b, is_functional=True)
+        equip_b.next_due_date = yesterday
+        equip_b.save(update_fields=["next_due_date"])
 
         admin    = AdminUserFactory.create()
         response = _login(admin).get(_overdue_url())
@@ -726,8 +766,13 @@ class TestEquipmentOverdueView:
         """
         unit_a = UnitFactory.create()
         unit_b = UnitFactory.create()
-        equip_a = EquipmentFactory.create(unit=unit_a, is_functional=True, last_check_date=None)
-        equip_b = EquipmentFactory.create(unit=unit_b, is_functional=True, last_check_date=None)
+        yesterday = datetime.date.today() - datetime.timedelta(days=1)
+        equip_a = EquipmentFactory.create(unit=unit_a, is_functional=True)
+        equip_a.next_due_date = yesterday
+        equip_a.save(update_fields=["next_due_date"])
+        equip_b = EquipmentFactory.create(unit=unit_b, is_functional=True)
+        equip_b.next_due_date = yesterday
+        equip_b.save(update_fields=["next_due_date"])
 
         admin    = AdminUserFactory.create()
         response = _login(admin).get(f"{_overdue_url()}?unit={unit_a.pk}")
@@ -752,11 +797,16 @@ class TestEquipmentOverdueView:
         context['total_overdue'] must equal the total number of overdue items
         visible to the current user (not just the current page).
         """
-        unit  = UnitFactory.create()
-        EquipmentFactory.create(unit=unit, is_functional=True, last_check_date=None)
-        EquipmentFactory.create(unit=unit, is_functional=True, last_check_date=None)
+        unit = UnitFactory.create()
+        yesterday = datetime.date.today() - datetime.timedelta(days=1)
+        a = EquipmentFactory.create(unit=unit, is_functional=True)
+        a.next_due_date = yesterday
+        a.save(update_fields=["next_due_date"])
+        b = EquipmentFactory.create(unit=unit, is_functional=True)
+        b.next_due_date = yesterday
+        b.save(update_fields=["next_due_date"])
         EquipmentFactory.create(unit=unit, is_functional=False)  # not overdue
 
-        admin    = AdminUserFactory.create()
+        admin = AdminUserFactory.create()
         response = _login(admin).get(_overdue_url())
         assert response.context["total_overdue"] >= 2

@@ -3,6 +3,7 @@
 import pytest
 from django.contrib.auth.models import AnonymousUser
 
+from civil_defence_app.incidents.models import IncidentAssignment
 from civil_defence_app.incidents.models import IncidentLog
 from civil_defence_app.incidents.models import IncidentStatus
 from civil_defence_app.incidents.permissions import can_change_incident
@@ -10,6 +11,7 @@ from civil_defence_app.incidents.permissions import can_change_incident_log
 from civil_defence_app.incidents.permissions import can_create_incident
 from civil_defence_app.incidents.permissions import can_create_incident_log
 from civil_defence_app.incidents.permissions import can_delete_incident
+from civil_defence_app.incidents.permissions import can_delete_incident_assignment
 from civil_defence_app.incidents.permissions import can_delete_incident_log
 from civil_defence_app.incidents.permissions import can_view_incident
 from civil_defence_app.incidents.permissions import can_view_incident_log
@@ -19,6 +21,7 @@ from .factories import AdminUserFactory
 from .factories import IncidentFactory
 from .factories import UICUserFactory
 from .factories import UnitFactory
+from .factories import VolunteerFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -70,7 +73,7 @@ def test_admin_role_has_unrestricted_crud_including_closed_incidents():
     assert can_delete_incident_log(admin, entry) is True
 
 
-def test_owning_uic_can_mutate_only_open_incidents_and_entries():
+def test_owning_uic_can_mutate_own_incidents_including_closed():
     uic = UICUserFactory.create()
     own_open = IncidentFactory.create(unit=uic.unit, status=IncidentStatus.OPEN)
     own_closed = IncidentFactory.create(
@@ -93,8 +96,8 @@ def test_owning_uic_can_mutate_only_open_incidents_and_entries():
     assert can_create_incident(uic, other_incident.unit) is False
     assert can_change_incident(uic, own_open) is True
     assert can_delete_incident(uic, own_open) is True
-    assert can_change_incident(uic, own_closed) is False
-    assert can_delete_incident(uic, own_closed) is False
+    assert can_change_incident(uic, own_closed) is True
+    assert can_delete_incident(uic, own_closed) is True
     assert can_change_incident(uic, other_incident) is False
     assert can_create_incident_log(uic, own_open) is True
     assert can_change_incident_log(uic, own_entry) is True
@@ -116,3 +119,25 @@ def test_volunteer_and_superuser_without_admin_role_are_read_only(
     assert can_create_incident_log(volunteer, incident) is False
     assert can_change_incident_log(volunteer, entry) is False
     assert can_delete_incident_log(volunteer, entry) is False
+
+
+# Assignment removal: Admin (any incident), owning UIC (own unit), or superuser.
+def test_admin_owning_uic_and_superuser_can_delete_incident_assignment():
+    uic = UICUserFactory.create()
+    other_uic = UICUserFactory.create()
+    incident = IncidentFactory.create(unit=uic.unit)
+    volunteer = VolunteerFactory.create(unit=uic.unit)
+    assignment = IncidentAssignment.objects.create(
+        incident=incident,
+        volunteer=volunteer,
+        assigned_by=uic,
+    )
+    admin = AdminUserFactory.create(is_superuser=False)
+    django_superuser = AdminUserFactory.create(is_superuser=True)
+
+    assert can_delete_incident_assignment(uic, assignment) is True
+    assert can_delete_incident_assignment(other_uic, assignment) is False
+    assert can_delete_incident_assignment(admin, assignment) is True
+    assert can_delete_incident_assignment(AnonymousUser(), assignment) is False
+    assert can_delete_incident_assignment(django_superuser, assignment) is True
+    assert can_delete_incident_assignment(django_superuser, None) is False

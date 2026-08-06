@@ -3,10 +3,13 @@
 from django.contrib import admin
 from django.urls import reverse
 from django.utils.html import format_html
+from django.utils.translation import gettext_lazy as _
 
 from .models import Training
 from .models import TrainingAttendance
 from .models import TrainingInstance
+from .models import TrainingInstancePhoto
+from .models import TrainingSyllabusItem
 
 # Tabular inlines emit ~5 POST fields per row; keep the inline table small so the
 # change form stays fast and well under DATA_UPLOAD_MAX_NUMBER_FIELDS.
@@ -28,6 +31,14 @@ class TrainingInstanceInline(admin.TabularInline):
     autocomplete_fields = ("unit",)
 
 
+class TrainingSyllabusItemInline(admin.TabularInline):
+    """Syllabus rows nested on the Training programme admin change page."""
+    model  = TrainingSyllabusItem
+    extra  = 1
+    fields = ("sl_no", "subject", "period_type", "number_of_periods", "sort_order")
+    ordering = ("sort_order", "pk")
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # INLINE: TrainingAttendance nested inside TrainingInstance detail page
 # ─────────────────────────────────────────────────────────────────────────────
@@ -36,8 +47,17 @@ class TrainingAttendanceInline(admin.TabularInline):
     """Attendee list shown on each TrainingInstance page (small batches only)."""
     model  = TrainingAttendance
     extra  = 0
-    fields = ("volunteer", "certificate_no", "notes")
+    fields = ("volunteer", "notes")
     autocomplete_fields = ("volunteer",)
+
+
+class TrainingInstancePhotoInline(admin.TabularInline):
+    """Photograph thumbnails / captions nested on the batch admin page."""
+    model  = TrainingInstancePhoto
+    extra  = 0
+    fields = ("image", "caption", "sort_order", "uploaded_by")
+    readonly_fields = ("uploaded_by",)
+    ordering = ("sort_order", "pk")
 
 
 @admin.register(Training)
@@ -45,8 +65,21 @@ class TrainingAdmin(admin.ModelAdmin):
     list_display   = ("name", "training_type", "instance_count")
     list_filter    = ("training_type",)
     search_fields  = ("name",)
-    inlines        = [TrainingInstanceInline]
+    # Website is the primary editor; admin still allows syllabus maintenance.
+    inlines        = [TrainingSyllabusItemInline, TrainingInstanceInline]
     readonly_fields = ("created_at", "updated_at")
+    fieldsets = (
+        (None, {
+            "fields": ("name", "training_type", "description"),
+        }),
+        (_("Programme details"), {
+            "fields": ("objective", "eligibility", "duration"),
+        }),
+        (_("Timestamps"), {
+            "fields": ("created_at", "updated_at"),
+            "classes": ("collapse",),
+        }),
+    )
 
     def instance_count(self, obj: Training) -> int:
         return obj.instances.count()
@@ -60,7 +93,8 @@ class TrainingInstanceAdmin(admin.ModelAdmin):
     search_fields  = ("location", "batch_no", "instructor")
     autocomplete_fields = ("training", "unit")
     readonly_fields = ("created_at", "updated_at", "attendance_admin_links")
-    inlines        = [TrainingAttendanceInline]
+    # Photos stay available even when the attendance inline is suppressed.
+    inlines        = [TrainingInstancePhotoInline, TrainingAttendanceInline]
 
     def get_readonly_fields(self, request, obj=None):
         readonly = list(super().get_readonly_fields(request, obj))
@@ -72,9 +106,15 @@ class TrainingInstanceAdmin(admin.ModelAdmin):
         return readonly
 
     def get_inline_instances(self, request, obj=None):
+        # Hide only the attendance inline for huge batches; keep photographs.
+        inlines = super().get_inline_instances(request, obj)
         if obj and obj.pk and self._attendance_count(obj) >= ATTENDANCE_INLINE_MAX:
-            return []
-        return super().get_inline_instances(request, obj)
+            inlines = [
+                inline
+                for inline in inlines
+                if not isinstance(inline, TrainingAttendanceInline)
+            ]
+        return inlines
 
     def attendance_admin_links(self, obj: TrainingInstance) -> str:
         count = self._attendance_count(obj)
@@ -103,9 +143,9 @@ class TrainingInstanceAdmin(admin.ModelAdmin):
 
 @admin.register(TrainingAttendance)
 class TrainingAttendanceAdmin(admin.ModelAdmin):
-    list_display    = ("volunteer", "training_instance", "certificate_no")
+    list_display    = ("volunteer", "training_instance")
     list_filter     = ("training_instance__training", "training_instance")
-    search_fields   = ("volunteer__name", "certificate_no")
+    search_fields   = ("volunteer__name",)
     autocomplete_fields = ("volunteer", "training_instance")
     readonly_fields = ("created_at", "updated_at")
 
@@ -115,3 +155,12 @@ class TrainingAttendanceAdmin(admin.ModelAdmin):
         if training_instance_id:
             initial["training_instance"] = training_instance_id
         return initial
+
+
+@admin.register(TrainingInstancePhoto)
+class TrainingInstancePhotoAdmin(admin.ModelAdmin):
+    list_display = ("training_instance", "caption", "sort_order", "uploaded_by", "created_at")
+    list_filter = ("training_instance__training",)
+    search_fields = ("caption", "training_instance__location", "training_instance__batch_no")
+    autocomplete_fields = ("training_instance", "uploaded_by")
+    readonly_fields = ("created_at", "updated_at")

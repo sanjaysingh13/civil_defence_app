@@ -4,6 +4,11 @@ Office duty has no separate update/delete UI: monthly day counts are created
 by CSV upload and only *shown* on the volunteer service log. Create rules
 match incident dispatch: application ``ADMIN`` is unrestricted; a Unit
 In-Charge may create only for their assigned unit.
+
+When that assigned unit has children (parent–child tree), the CSV builder
+and upload parser automatically include descendant personnel. Authorization
+still keys off the UIC's own unit — subunits keep their own single-unit
+downloads.
 """
 
 from civil_defence_app.users.models import UserRole
@@ -22,7 +27,9 @@ def can_create_office_duty(user, unit) -> bool:
     Return whether the user may upload/download office-duty CSV for ``unit``.
 
     Django ``is_superuser`` is intentionally ignored here so operational access
-    follows the same ``role`` field used for incident CRUD.
+    follows the same ``role`` field used for incident CRUD. A parent UIC
+    downloads against their HQ unit; the file contents expand to descendants
+    inside the CSV helpers, not via this permission check.
     """
     if not getattr(user, "is_authenticated", False) or unit is None:
         return False

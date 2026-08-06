@@ -8,7 +8,7 @@ EquipmentMaintenanceLogCreateView — UIC submits a new inspection result for on
 EquipmentInventorySummaryView     — all-units summary: total/functional/non-functional/overdue per unit.
 EquipmentInventoryByUnitView      — per-unit type-breakdown (drill-down from summary).
 EquipmentMaintenanceByUnitView    — all maintenance logs for a unit's equipment.
-EquipmentOverdueView              — items with overdue or never-inspected maintenance.
+EquipmentOverdueView              — functional items whose next_due_date is in the past.
 """
 
 import datetime
@@ -34,6 +34,7 @@ from .models import Equipment
 from .models import EquipmentCategory
 from .models import EquipmentMaintenanceLog
 from .models import EquipmentStatus
+from .models import first_maintenance_due_date
 from .models import add_months
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -111,7 +112,9 @@ class EquipmentCreateView(LoginRequiredMixin, UserPassesTestMixin, CreateView):
     """
     POST creates a new ``Equipment`` with ``unique_id`` from ``build_next_unique_id``,
     ``name``/``category`` copied from the chosen ``EquipmentType``, and
-    ``is_functional=True``. Asset tag is shown on the redirect target (detail page).
+    ``is_functional=True`` / status OK. No maintenance log is created yet;
+    ``next_due_date`` is set to 1 July 2026 + type periodicity. Asset tag is
+    shown on the redirect target (detail page).
     """
 
     model = Equipment
@@ -130,8 +133,13 @@ class EquipmentCreateView(LoginRequiredMixin, UserPassesTestMixin, CreateView):
             equipment.name = et.name.strip()
             equipment.category = et.category
             equipment.unique_id = build_next_unique_id(unit=unit, equipment_type=et)
+            # Default starting state with no logs: fit for use, not overdue.
             equipment.is_functional = True
             equipment.status = EquipmentStatus.FUNCTIONAL
+            equipment.last_check_date = None
+            equipment.next_due_date = first_maintenance_due_date(
+                et.scheduled_maintenance_periodicity,
+            )
             equipment.save()
         messages.success(
             self.request,
@@ -291,7 +299,7 @@ class EquipmentMaintenanceLogCreateView(
 # Purpose: "Inventory by unit — totals"
 #
 # Shows every unit in a single table with aggregate counts:
-#   total items · functional · non-functional · overdue (or never inspected)
+#   total items · functional · non-functional · overdue (next_due_date past)
 #
 # Each row links to the per-unit type-breakdown (EquipmentInventoryByUnitView)
 # for drill-down detail.  This gives the Admin a one-page health snapshot of
@@ -345,13 +353,14 @@ class EquipmentInventorySummaryView(LoginRequiredMixin, TemplateView):
         # so all four aggregates run in a single GROUP BY query.
         #
         # The overdue condition matches EquipmentOverdueView exactly:
-        #   (next_due_date < today OR last_check_date IS NULL) AND is_functional=True
+        #   next_due_date < today AND is_functional=True
+        # Never-inspected items (no logs / null last_check_date) are NOT overdue
+        # by default; they get a scheduled first next_due_date instead.
 
         from civil_defence_app.personnel.models import Unit
 
-        overdue_condition = Q(equipment_items__is_functional=True) & (
-            Q(equipment_items__next_due_date__lt=today)
-            | Q(equipment_items__last_check_date__isnull=True)
+        overdue_condition = Q(equipment_items__is_functional=True) & Q(
+            equipment_items__next_due_date__lt=today,
         )
 
         units = (
@@ -534,9 +543,12 @@ class EquipmentMaintenanceByUnitView(LoginRequiredMixin, ListView):
 # Purpose: "Flag delayed maintenance check"
 #
 # Shows all functional equipment items where maintenance is overdue.
-# An item is overdue when:
-#   A. next_due_date is set AND next_due_date < today  (scheduled overdue)
-#   B. next_due_date is None AND last_check_date is None  (never inspected)
+# An item is overdue only when:
+#   next_due_date is set AND next_due_date < today
+#
+# Items with no maintenance logs yet are OK by default; their first
+# next_due_date is 1 July 2026 + type periodicity. Missing last_check_date
+# alone does NOT make an item overdue.
 #
 # For UICs: scoped to their unit only.
 # For Admins: all units; can filter by unit via ?unit=<pk>.
@@ -545,7 +557,7 @@ class EquipmentMaintenanceByUnitView(LoginRequiredMixin, ListView):
 
 class EquipmentOverdueView(LoginRequiredMixin, ListView):
     """
-    List of functional equipment items with overdue or missing maintenance.
+    List of functional equipment items whose next_due_date is in the past.
 
     URL: /equipment/overdue/
     """
@@ -559,19 +571,13 @@ class EquipmentOverdueView(LoginRequiredMixin, ListView):
         today = datetime.date.today()
         user = self.request.user
 
-        # An item is considered overdue if it is functional AND either:
-        #   • next_due_date is explicitly set and is in the past (condition A)
-        #   • last_check_date is None meaning it has never been inspected (condition B)
-        #
-        # Q objects are combined with | (OR) to match either condition.
-        # Non-functional and disposed items are excluded because they are already
-        # flagged through the non-functional filter; only items expected to be
-        # in-service need their maintenance checked.
-
-        overdue_filter = Q(next_due_date__lt=today) | Q(last_check_date__isnull=True)
+        # Overdue = functional + scheduled next_due_date already past.
+        # SQL NULL comparisons exclude rows with no next_due_date yet.
+        # Non-functional items are excluded; they are already flagged via
+        # the non-functional filter.
 
         qs = (
-            Equipment.objects.filter(overdue_filter, is_functional=True)
+            Equipment.objects.filter(is_functional=True, next_due_date__lt=today)
             .select_related("unit", "equipment_type")
             .order_by("unit__name", "next_due_date", "equipment_type__name", "unique_id")
         )

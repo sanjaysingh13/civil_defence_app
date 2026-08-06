@@ -80,6 +80,36 @@ class TestIncidentDetailRichContent:
         assert response.status_code == 200
         assert "Dispatch Volunteer" in response.content.decode()
 
+    def test_assignment_delete_button_for_owning_uic_and_admin(self):
+        """
+        Per-row Delete must show for owning UIC and application ADMIN; stay
+        hidden for a UIC of a different unit.
+        """
+        uic = UICUserFactory.create()
+        incident = IncidentFactory.create(unit=uic.unit)
+        volunteer = VolunteerFactory.create(unit=uic.unit, name="Removable Vol")
+        assignment = IncidentAssignment.objects.create(
+            incident=incident,
+            volunteer=volunteer,
+            assigned_by=uic,
+        )
+        delete_url = reverse(
+            "incidents:incident-assignment-delete",
+            kwargs={"pk": assignment.pk},
+        )
+
+        uic_html = _login(uic).get(_detail_url(incident)).content.decode()
+        assert "Removable Vol" in uic_html
+        assert delete_url in uic_html
+
+        admin = AdminUserFactory.create(is_superuser=False)
+        admin_html = _login(admin).get(_detail_url(incident)).content.decode()
+        assert delete_url in admin_html
+
+        other_uic = UICUserFactory.create()
+        other_html = _login(other_uic).get(_detail_url(incident)).content.decode()
+        assert delete_url not in other_html
+
     def test_equipment_section_rendered_when_allocations_exist(self):
         """
         The "Equipment Deployed" table (guarded by
@@ -93,7 +123,6 @@ class TestIncidentDetailRichContent:
         response = _login(uic).get(_detail_url(incident))
         assert response.status_code == 200
         assert "First Aid Box" in response.content.decode()
-
     def test_vehicle_section_rendered_when_allocations_exist(self):
         """
         The "Vehicles Dispatched" table (guarded by

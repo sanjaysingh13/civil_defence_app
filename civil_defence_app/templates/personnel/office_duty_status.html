@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block title %}
-  Office duty submission status — Civil Defence
+  Monthly duty submission status — Civil Defence
 {% endblock title %}
 {% block bodyclass %}
   bg-light
@@ -11,14 +11,14 @@
     <nav aria-label="breadcrumb">
       <ol class="breadcrumb">
         <li class="breadcrumb-item">
-          <a href="{% url 'personnel:office-duty-monthly' %}">Office duty (CSV)</a>
+          <a href="{% url 'personnel:office-duty-monthly' %}">Monthly duty (CSV)</a>
         </li>
         <li class="breadcrumb-item active" aria-current="page">Submission status</li>
       </ol>
     </nav>
-    <h1 class="h3 mb-3">Office duty — submission status</h1>
+    <h1 class="h3 mb-3">Monthly duty — submission status</h1>
     <p class="text-muted small">
-      State admin view: which units have uploaded monthly office-duty data for the selected month.
+      State admin view: which units have uploaded monthly Office/QRT duty data for the selected month.
     </p>
     <form method="get" class="row row-cols-lg-auto g-2 align-items-end mb-4">
       {% for hidden in filter_form.hidden_fields %}{{ hidden }}{% endfor %}

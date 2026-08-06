@@ -1,0 +1,271 @@
+{% extends "base.html" %}
+
+{% block title %}
+  {% if is_edit %}Edit Bandobust{% else %}Log Bandobust{% endif %} — Civil Defence
+{% endblock title %}
+
+{% block css %}
+{{ block.super }}
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/jqueryui/1.13.2/themes/base/jquery-ui.min.css" integrity="sha512-ELV+xyi8IhEApPS/pSj66+Jiw+sOT1Mqkzlh8ExXihe4zfqbWkxPRi8wptXIO9g73FSlhmquFlUOuMSoXz5IRw==" crossorigin="anonymous" referrerpolicy="no-referrer" />
+<style>
+  .ui-autocomplete { z-index: 2000; max-height: 280px; overflow-y: auto; overflow-x: hidden; }
+</style>
+{% endblock css %}
+
+{% block javascript %}
+{{ block.super }}
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/jqueryui/1.13.2/jquery-ui.min.js" integrity="sha512-57oZ/vW8ANMjR/KQ6Be9v/+/h6bq9/l3f0Oc7vn6qMqyhvPd1cvKBRWWpzu0QoneImqr2SkmO4MSqU+RpHom3Q==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+{% endblock javascript %}
+
+{% block content %}
+<div class="container py-4">
+  <div class="d-flex align-items-start justify-content-between mb-3">
+    <div>
+      {% if is_edit %}
+        <h2 class="mb-0 fw-bold text-primary">Edit Bandobust</h2>
+        <small class="text-muted">{{ duty.bandobust_number }} — {{ duty.title }}</small>
+      {% else %}
+        <h2 class="mb-0 fw-bold text-warning">Log Bandobust</h2>
+        <small class="text-muted">Manpower audit only — locked after save.</small>
+      {% endif %}
+    </div>
+    <nav aria-label="breadcrumb">
+      <ol class="breadcrumb mb-0">
+        <li class="breadcrumb-item"><a href="{% url 'home' %}">Home</a></li>
+        <li class="breadcrumb-item"><a href="{% url 'bandobust:bandobust-list' %}">Bandobust</a></li>
+        <li class="breadcrumb-item active">{% if is_edit %}Edit{% else %}New{% endif %}</li>
+      </ol>
+    </nav>
+  </div>
+
+  {% if is_edit %}
+    <div class="alert alert-info small mb-3">
+      Update details below and optionally add <strong>additional</strong> volunteers or equipment.
+      Already detailed people stay on the record.
+    </div>
+  {% endif %}
+
+  <form method="post" novalidate id="bandobust-duty-form">
+    {% csrf_token %}
+    <div class="row g-4">
+      <div class="col-lg-7">
+        <div class="card shadow-sm">
+          <div class="card-header bg-warning fw-semibold">Deployment details</div>
+          <div class="card-body">
+            {% if can_select_unit and not is_edit %}
+              <div class="mb-3">
+                <label for="{{ form.unit.id_for_label }}" class="form-label fw-semibold">
+                  {{ form.unit.label }} <span class="text-danger">*</span>
+                </label>
+                {{ form.unit }}
+                <div class="form-text">
+                  Selecting a unit reloads its equipment list. Volunteer search is statewide for Admins.
+                </div>
+                {% if form.unit.errors %}
+                  <div class="invalid-feedback d-block">{{ form.unit.errors }}</div>
+                {% endif %}
+              </div>
+            {% endif %}
+            <div class="mb-3">
+              <label for="{{ form.title.id_for_label }}" class="form-label fw-semibold">
+                {{ form.title.label }} <span class="text-danger">*</span>
+              </label>
+              {{ form.title }}
+              {% if form.title.errors %}
+                <div class="invalid-feedback d-block">{{ form.title.errors }}</div>
+              {% endif %}
+            </div>
+            <div class="mb-3">
+              <label for="{{ form.location_text.id_for_label }}" class="form-label fw-semibold">
+                {{ form.location_text.label }}
+              </label>
+              {{ form.location_text }}
+            </div>
+            <div class="row">
+              <div class="col-md-6 mb-3">
+                <label for="{{ form.start_date.id_for_label }}" class="form-label fw-semibold">
+                  {{ form.start_date.label }} <span class="text-danger">*</span>
+                </label>
+                {{ form.start_date }}
+                {% if form.start_date.errors %}
+                  <div class="invalid-feedback d-block">{{ form.start_date.errors }}</div>
+                {% endif %}
+              </div>
+              <div class="col-md-6 mb-3">
+                <label for="{{ form.end_date.id_for_label }}" class="form-label fw-semibold">
+                  {{ form.end_date.label }} <span class="text-danger">*</span>
+                </label>
+                {{ form.end_date }}
+                {% if form.end_date.errors %}
+                  <div class="invalid-feedback d-block">{{ form.end_date.errors }}</div>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-5">
+        <div class="card shadow-sm mb-3">
+          <div class="card-header fw-semibold">{{ form.volunteers.label }}</div>
+          <div class="card-body">
+            {% if form.volunteers.help_text %}
+              <p class="form-text small text-muted mb-2">{{ form.volunteers.help_text }}</p>
+            {% endif %}
+            {# Autocomplete input; selected people become chips + hidden <select> options. #}
+            <input type="text"
+                   class="form-control"
+                   id="id_volunteers_autocomplete"
+                   placeholder="Type to search volunteers by name…"
+                   autocomplete="off"
+                   aria-label="{{ form.volunteers.label }}" />
+            <div class="d-flex flex-wrap gap-2 mt-2 mb-1" id="id_volunteers_chips" role="list"></div>
+            {{ form.volunteers }}
+            {% if form.volunteers.errors %}
+              <div class="invalid-feedback d-block">{{ form.volunteers.errors }}</div>
+            {% endif %}
+            {% if form.non_field_errors %}
+              <div class="text-danger small">{{ form.non_field_errors }}</div>
+            {% endif %}
+          </div>
+        </div>
+        <div class="card shadow-sm">
+          <div class="card-header fw-semibold">{{ form.equipment_items.label }}</div>
+          <div class="card-body">
+            {{ form.equipment_items }}
+            {% if form.equipment_items.help_text %}
+              <div class="form-text">{{ form.equipment_items.help_text }}</div>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="mt-4 d-flex gap-2">
+      <button type="submit" class="btn btn-warning fw-semibold">
+        {% if is_edit %}Save changes{% else %}Save and lock{% endif %}
+      </button>
+      {% if is_edit %}
+        <a href="{% url 'bandobust:bandobust-detail' duty.pk %}" class="btn btn-outline-secondary">Cancel</a>
+      {% else %}
+        <a href="{% url 'bandobust:bandobust-list' %}" class="btn btn-outline-secondary">Cancel</a>
+      {% endif %}
+    </div>
+  </form>
+</div>
+{% endblock content %}
+
+{% block inline_javascript %}
+<script>
+(function () {
+  /*
+   * Admin unit change reloads equipment querysets for the owning unit.
+   * Volunteer autocomplete uses the shared personnel search (Admin statewide /
+   * UIC managed tree) and does not depend on that reload for Admins.
+   */
+  var unitSelect = document.getElementById("id_unit");
+  if (unitSelect) {
+    unitSelect.addEventListener("change", function () {
+      if (!unitSelect.value) return;
+      window.location = "{% url 'bandobust:bandobust-create' %}?unit=" + encodeURIComponent(unitSelect.value);
+    });
+  }
+
+  window.addEventListener("load", function () {
+    if (typeof jQuery === "undefined" || !jQuery.ui || !jQuery.ui.autocomplete) {
+      return;
+    }
+    var $ = jQuery;
+    var searchUrl = "{% url 'personnel:volunteer-search' %}";
+    var $select = $("#id_volunteers");
+    var $input = $("#id_volunteers_autocomplete");
+    var $chips = $("#id_volunteers_chips");
+    if (!$select.length || !$input.length) {
+      return;
+    }
+
+    function selectedIds() {
+      var raw = $select.val();
+      if (!raw) {
+        return [];
+      }
+      return Array.isArray(raw) ? raw.map(String) : [String(raw)];
+    }
+
+    function renderChips() {
+      $chips.empty();
+      var ids = selectedIds();
+      for (var i = 0; i < ids.length; i++) {
+        var id = ids[i];
+        var opt = $select.find("option").filter(function () {
+          return String($(this).val()) === String(id);
+        });
+        var label = opt.length ? opt.text() : id;
+        var $chip = $('<span class="badge bg-secondary d-inline-flex align-items-center gap-1 py-2 px-2" role="listitem"></span>');
+        $chip.append($("<span></span>").text(label));
+        var $btn = $('<button type="button" class="btn-close btn-close-white ms-1" aria-label="Remove"></button>');
+        (function (pk) {
+          $btn.on("click", function () {
+            $select.find("option").filter(function () {
+              return String($(this).val()) === String(pk);
+            }).remove();
+            renderChips();
+            $input.removeClass("is-invalid");
+          });
+        })(id);
+        $chip.append($btn);
+        $chips.append($chip);
+      }
+    }
+
+    $input.autocomplete({
+      minLength: 1,
+      source: function (request, response) {
+        $.getJSON(searchUrl, { q: request.term })
+          .done(function (data) {
+            var taken = selectedIds();
+            var out = (data.results || []).filter(function (item) {
+              return taken.indexOf(String(item.id)) === -1;
+            });
+            response(
+              $.map(out, function (item) {
+                return { label: item.label, value: item.id };
+              })
+            );
+          })
+          .fail(function () {
+            response([]);
+          });
+      },
+      select: function (event, ui) {
+        var idStr = String(ui.item.value);
+        if (selectedIds().indexOf(idStr) !== -1) {
+          $input.val("");
+          return false;
+        }
+        $("<option></option>")
+          .attr("value", idStr)
+          .prop("selected", true)
+          .text(ui.item.label)
+          .appendTo($select);
+        $input.val("");
+        renderChips();
+        $input.removeClass("is-invalid");
+        return false;
+      },
+      focus: function () {
+        return false;
+      }
+    });
+
+    var requireVolunteers = {% if is_edit %}false{% else %}true{% endif %};
+    $("#bandobust-duty-form").on("submit", function () {
+      if (requireVolunteers && selectedIds().length === 0) {
+        $input.addClass("is-invalid");
+        $input[0].scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+
+    renderChips();
+  });
+})();
+</script>
+{% endblock inline_javascript %}

@@ -125,6 +125,92 @@ class TestIncidentDispatchForm:
         assert not form.is_valid()
         assert "__all__" in form.errors
 
+    def test_parent_unit_may_dispatch_child_resources(self):
+        """
+        Parent HQ owning unit expands resource scope to child units.
+
+        The incident still belongs to HQ; volunteers / equipment / vehicles
+        may come from any managed unit in the tree.
+        """
+        hq = UnitFactory.create(name="Dispatch HQ")
+        child = UnitFactory.create(name="Dispatch Child", parent=hq)
+        volunteer = VolunteerFactory.create(unit=child, name="Child Vol")
+        equipment = EquipmentFactory.create(unit=child)
+        vehicle = VehicleFactory.create(unit=child)
+        unrelated = UnitFactory.create(name="Other District")
+        outsider = VolunteerFactory.create(unit=unrelated)
+
+        data = {
+            "title": "Multi-unit dispatch",
+            "incident_type": "FLOOD",
+            "assignment_volunteer": [str(volunteer.pk)],
+            "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+            "equipment_items": [equipment.pk],
+            "vehicles": [vehicle.pk],
+        }
+        form = IncidentDispatchForm(data=data, unit=hq)
+        assert form.is_valid(), form.errors
+        assert form.cleaned_data["dispatch_assignments"] == [
+            (volunteer, IncidentAssignmentRole.FIREFIGHTER),
+        ]
+        assert equipment in form.cleaned_data["equipment_items"]
+        assert vehicle in form.cleaned_data["vehicles"]
+
+        # Sibling / unrelated units stay out of UIC (non-statewide) scope.
+        bad = self._minimal_post_data(volunteer_pks=[outsider.pk])
+        bad_form = IncidentDispatchForm(data=bad, unit=hq)
+        assert not bad_form.is_valid()
+
+        # Autocomplete labels include the child unit name when scope > 1.
+        labels = {row["label"] for row in form.volunteers_for_dispatch_json()}
+        assert any("Dispatch Child" in label for label in labels)
+
+    def test_admin_statewide_may_dispatch_any_volunteer(self):
+        """
+        Admin (statewide_volunteers=True) may assign responders from any unit
+        while equipment/vehicles stay on the owning unit's managed tree.
+        """
+        owning = UnitFactory.create(name="Owning Unit Admin")
+        other = UnitFactory.create(name="Other Unit Admin")
+        volunteer_other = VolunteerFactory.create(unit=other, name="Remote Vol")
+        equipment = EquipmentFactory.create(unit=owning)
+        foreign_equip = EquipmentFactory.create(unit=other)
+
+        data = {
+            "title": "HQ multi-unit deployment",
+            "incident_type": "FLOOD",
+            "unit": owning.pk,
+            "assignment_volunteer": [str(volunteer_other.pk)],
+            "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+            "equipment_items": [equipment.pk],
+        }
+        form = IncidentDispatchForm(
+            data=data,
+            unit=owning,
+            allow_unit_selection=True,
+            statewide_volunteers=True,
+        )
+        assert form.is_valid(), form.errors
+        assert form.cleaned_data["dispatch_assignments"] == [
+            (volunteer_other, IncidentAssignmentRole.FIREFIGHTER),
+        ]
+        assert equipment in form.cleaned_data["equipment_items"]
+        # Foreign equipment must not appear in the owning-unit queryset.
+        assert foreign_equip not in form.fields["equipment_items"].queryset
+
+    def test_child_unit_cannot_dispatch_parent_or_sibling_volunteers(self):
+        """Subunit UIC scope stays local — no climb to parent or siblings."""
+        hq = UnitFactory.create(name="Child Scope HQ")
+        csa = UnitFactory.create(name="Child Scope CSA", parent=hq)
+        nsa = UnitFactory.create(name="Child Scope NSA", parent=hq)
+        hq_vol = VolunteerFactory.create(unit=hq)
+        nsa_vol = VolunteerFactory.create(unit=nsa)
+
+        for foreign in (hq_vol, nsa_vol):
+            data = self._minimal_post_data(volunteer_pks=[foreign.pk])
+            form = IncidentDispatchForm(data=data, unit=csa)
+            assert not form.is_valid()
+
     def test_inactive_volunteers_excluded(self):
         """
         Inactive volunteers (is_active=False) must not be deployable.

@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}Edit batch — {{ traininginstance.training.name }} — Civil Defence{% endblock title %}
+
+{% block content %}
+{#
+  Edit TrainingInstance metadata only (dates, venue, batch no, instructor).
+  Attendance is unchanged — set start/end dates so service_log Training days
+  count for every enrolled volunteer.
+#}
+<div class="container-fluid py-4" style="max-width: 720px;">
+  <div class="d-flex align-items-start justify-content-between mb-3 flex-wrap gap-2">
+    <div>
+      <h2 class="mb-0 fw-bold">Edit training batch</h2>
+      <small class="text-muted">
+        {{ traininginstance.training.name }}
+        {% if traininginstance.batch_no %}&mdash; {{ traininginstance.batch_no }}{% endif %}
+      </small>
+    </div>
+    <nav aria-label="breadcrumb">
+      <ol class="breadcrumb mb-0">
+        <li class="breadcrumb-item"><a href="{% url 'home' %}">Home</a></li>
+        <li class="breadcrumb-item"><a href="{% url 'training:instance-list' %}">Batches</a></li>
+        <li class="breadcrumb-item">
+          <a href="{% url 'training:instance-detail' traininginstance.pk %}">Detail</a>
+        </li>
+        <li class="breadcrumb-item active">Edit</li>
+      </ol>
+    </nav>
+  </div>
+
+  <div class="alert alert-info small">
+    Setting <strong>start</strong> and <strong>end</strong> dates makes this batch
+    count as <strong>Training days</strong> on each enrolled volunteer&apos;s
+    service log (inclusive calendar days). Attendance is not changed here.
+  </div>
+
+  <form method="post" novalidate class="card shadow-sm">
+    <div class="card-body">
+      {% csrf_token %}
+      {% if form.non_field_errors %}
+        <div class="alert alert-danger">{{ form.non_field_errors }}</div>
+      {% endif %}
+
+      <div class="row g-3">
+        <div class="col-12">
+          <label class="form-label fw-semibold" for="{{ form.training.id_for_label }}">
+            Programme <span class="text-danger">*</span>
+          </label>
+          {{ form.training }}
+          {% for e in form.training.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+        </div>
+
+        {% if form.unit %}
+          <div class="col-12">
+            <label class="form-label fw-semibold" for="{{ form.unit.id_for_label }}">
+              Organising unit
+            </label>
+            {{ form.unit }}
+            {% for e in form.unit.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+          </div>
+        {% endif %}
+
+        <div class="col-md-6">
+          <label class="form-label fw-semibold" for="{{ form.start_date.id_for_label }}">
+            Start date
+          </label>
+          {{ form.start_date }}
+          {% for e in form.start_date.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+        </div>
+        <div class="col-md-6">
+          <label class="form-label fw-semibold" for="{{ form.end_date.id_for_label }}">
+            End date
+          </label>
+          {{ form.end_date }}
+          {% for e in form.end_date.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+        </div>
+
+        <div class="col-12">
+          <label class="form-label fw-semibold" for="{{ form.location.id_for_label }}">
+            Venue / location
+          </label>
+          {{ form.location }}
+        </div>
+
+        <div class="col-md-6">
+          <label class="form-label fw-semibold" for="{{ form.batch_no.id_for_label }}">
+            Batch / certificate prefix
+          </label>
+          {{ form.batch_no }}
+        </div>
+        <div class="col-md-6">
+          <label class="form-label fw-semibold" for="{{ form.instructor.id_for_label }}">
+            Instructor
+          </label>
+          {{ form.instructor }}
+        </div>
+
+        <div class="col-12">
+          <label class="form-label fw-semibold" for="{{ form.notes.id_for_label }}">
+            Notes
+          </label>
+          {{ form.notes }}
+        </div>
+      </div>
+    </div>
+    <div class="card-footer d-flex gap-2">
+      <button type="submit" class="btn btn-primary">Save changes</button>
+      <a href="{% url 'training:instance-detail' traininginstance.pk %}"
+         class="btn btn-outline-secondary">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock content %}

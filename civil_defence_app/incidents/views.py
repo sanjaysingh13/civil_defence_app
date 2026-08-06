@@ -44,7 +44,9 @@ from .permissions import can_change_incident_log
 from .permissions import can_create_incident
 from .permissions import can_create_incident_log
 from .permissions import can_delete_incident
+from .permissions import can_delete_incident_assignment
 from .permissions import can_delete_incident_log
+from .permissions import can_manage_incident_assignments
 from .permissions import is_incident_admin
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -191,6 +193,12 @@ class IncidentDetailView(LoginRequiredMixin, DetailView):
         context["can_edit"] = can_change_incident(user, incident)
         context["can_delete"] = can_delete_incident(user, incident)
         context["can_add_log"] = can_create_incident_log(user, incident)
+        # Show per-row Delete when Admin / owning UIC / superuser — same rule
+        # as can_delete_incident_assignment, without needing a sample row.
+        context["can_delete_assignments"] = can_manage_incident_assignments(
+            user,
+            incident,
+        )
         context["editable_log_ids"] = [
             entry.pk
             for entry in incident.log_entries.all()
@@ -253,10 +261,12 @@ class IncidentDispatchView(IncidentCreateRequiredMixin, LoginRequiredMixin, View
         Helper that builds the form with the current user's unit injected.
         Called from both get() and post() to avoid repeating the kwarg.
         """
+        # Admin may pick volunteers statewide; UIC stays on the managed tree.
         return IncidentDispatchForm(
             data=data,
             unit=self._selected_unit(data),
             allow_unit_selection=is_incident_admin(self.request.user),
+            statewide_volunteers=is_incident_admin(self.request.user),
         )
 
     def get(self, request, *args, **kwargs):
@@ -353,14 +363,14 @@ class IncidentDispatchView(IncidentCreateRequiredMixin, LoginRequiredMixin, View
 
 class IncidentEditView(LoginRequiredMixin, View):
     """
-    Unit In-Charge updates an open incident and may dispatch extra resources.
+    Unit In-Charge updates an incident and may dispatch extra resources.
 
     GET  → pre-filled edit form showing current incident data plus pick-lists
            for *additional* volunteers / equipment / vehicles
     POST → save changed incident fields; append new assignment / allocation rows
 
-    Closed incidents cannot be edited here — use the report page for narrative
-    updates after closure.
+    Owning UIC and Admin may edit open or closed incidents for units they
+    control; other roles receive PermissionDenied from ``_get_incident``.
     """
 
     template_name = "incidents/incident_dispatch.html"
@@ -379,11 +389,13 @@ class IncidentEditView(LoginRequiredMixin, View):
         return incident
 
     def _get_form(self, incident: Incident, data=None):
+        # Admin edit still allows adding responders from any unit statewide.
         return IncidentEditForm(
             data=data,
             instance=incident,
             incident=incident,
             unit=incident.unit,
+            statewide_volunteers=is_incident_admin(self.request.user),
         )
 
     def get(self, request, pk, *args, **kwargs):
@@ -672,3 +684,38 @@ class IncidentLogDeleteView(LoginRequiredMixin, DeleteView):
             "incidents:incident-detail",
             kwargs={"pk": self.object.incident_id},
         )
+
+
+# Assignment removal is POST-only (no confirmation page). The detail template
+# posts a small CSRF-protected form per volunteer row; GET is rejected so a
+# casual link click can never delete. Authorization is Django is_superuser only.
+class IncidentAssignmentDeleteView(LoginRequiredMixin, View):
+    """Remove one volunteer assignment from an incident (superuser, POST only)."""
+
+    # Django class-based views consult this list before calling get/post/etc.
+    # Restricting to "post" means a GET to this URL returns HTTP 405 Method Not
+    # Allowed instead of accidentally exposing a delete path.
+    http_method_names = ["post"]
+
+    def post(self, request, *args, **kwargs):
+        # select_related loads the volunteer name and incident pk in one query
+        # so we can build the success message and redirect without extra hits.
+        assignment = get_object_or_404(
+            IncidentAssignment.objects.select_related("incident", "volunteer"),
+            pk=kwargs["pk"],
+        )
+        # Re-check permission here even though the template only shows the
+        # button to superusers — never trust UI visibility as security.
+        if not can_delete_incident_assignment(request.user, assignment):
+            raise PermissionDenied
+
+        # Capture values before delete(); after delete the FK fields on the
+        # in-memory object may still work, but reading them first is clearer.
+        incident_pk = assignment.incident_id
+        volunteer_name = assignment.volunteer.name
+        assignment.delete()
+        messages.success(
+            request,
+            f"Removed {volunteer_name} from the incident dispatch list.",
+        )
+        return redirect("incidents:incident-detail", pk=incident_pk)

@@ -9,19 +9,24 @@
       <h2 class="mb-0 fw-bold">{{ training.name }}</h2>
       <small class="text-muted">{{ training.get_training_type_display }}</small>
     </div>
-    <nav aria-label="breadcrumb">
-      <ol class="breadcrumb mb-0">
-        <li class="breadcrumb-item"><a href="{% url 'home' %}">Home</a></li>
-        <li class="breadcrumb-item"><a href="{% url 'training:training-list' %}">Training</a></li>
-        <li class="breadcrumb-item active">{{ training.name }}</li>
-      </ol>
-    </nav>
+    <div class="d-flex flex-wrap gap-2 align-items-start">
+      {% if can_edit_programme %}
+        <a href="{% url 'training:training-programme-edit' training.pk %}" class="btn btn-sm btn-primary">Edit details</a>
+      {% endif %}
+      <nav aria-label="breadcrumb">
+        <ol class="breadcrumb mb-0">
+          <li class="breadcrumb-item"><a href="{% url 'home' %}">Home</a></li>
+          <li class="breadcrumb-item"><a href="{% url 'training:training-list' %}">Training</a></li>
+          <li class="breadcrumb-item active">{{ training.name }}</li>
+        </ol>
+      </nav>
+    </div>
   </div>
 
   <div class="row g-3">
 
-    <div class="col-md-6">
-      <div class="card shadow-sm">
+    <div class="col-lg-6">
+      <div class="card shadow-sm h-100">
         <div class="card-header bg-primary text-white fw-semibold">Programme Details</div>
         <div class="card-body small">
           <dl class="row mb-0">
@@ -31,12 +36,60 @@
             <dt class="col-4 text-muted">Type</dt>
             <dd class="col-8">{{ training.get_training_type_display }}</dd>
 
+            <dt class="col-4 text-muted">Duration</dt>
+            <dd class="col-8">{{ training.duration|default:"—" }}</dd>
+
             <dt class="col-4 text-muted">Description</dt>
-            <dd class="col-8">{{ training.description|default:"—" }}</dd>
+            <dd class="col-8">{{ training.description|default:"—"|linebreaksbr }}</dd>
+
+            <dt class="col-4 text-muted">Objective</dt>
+            <dd class="col-8">{{ training.objective|default:"—"|linebreaksbr }}</dd>
+
+            <dt class="col-4 text-muted">Eligibility</dt>
+            <dd class="col-8">{{ training.eligibility|default:"—"|linebreaksbr }}</dd>
 
             <dt class="col-4 text-muted">Batches Run</dt>
             <dd class="col-8">{{ training.instances.count }}</dd>
           </dl>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-6">
+      <div class="card shadow-sm h-100">
+        <div class="card-header fw-semibold">Syllabus</div>
+        <div class="card-body p-0">
+          {% if training.syllabus_items.all %}
+          <div class="table-responsive">
+            <table class="table table-sm table-striped mb-0 align-middle small">
+              <thead class="table-dark">
+                <tr>
+                  <th style="width: 4rem;">Sl No.</th>
+                  <th>Subject</th>
+                  <th>Type of period</th>
+                  <th class="text-center">No. of periods</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in training.syllabus_items.all %}
+                <tr>
+                  <td>{{ row.sl_no|default:"—" }}</td>
+                  <td>{{ row.subject|default:"—"|linebreaksbr }}</td>
+                  <td>{{ row.period_type|default:"—" }}</td>
+                  <td class="text-center">{{ row.number_of_periods|default:"—" }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <div class="p-3 text-muted small">
+            No syllabus entered yet.
+            {% if can_edit_programme %}
+              <a href="{% url 'training:training-programme-edit' training.pk %}">Add syllabus</a>
+            {% endif %}
+          </div>
+          {% endif %}
         </div>
       </div>
     </div>
@@ -59,7 +112,9 @@
               <tbody>
                 {% for inst in training.instances.all %}
                 <tr>
-                  <td>{{ inst.location|default:"—" }}</td>
+                  <td>
+                    <a href="{% url 'training:instance-detail' inst.pk %}">{{ inst.location|default:"—" }}</a>
+                  </td>
                   <td>{% if inst.start_date %}{{ inst.start_date|date:"d M Y" }}{% else %}—{% endif %}</td>
                   <td>{% if inst.end_date %}{{ inst.end_date|date:"d M Y" }}{% else %}—{% endif %}</td>
                   <td>{{ inst.unit.name|default:"—" }}</td>

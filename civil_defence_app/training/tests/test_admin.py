@@ -41,7 +41,7 @@ def test_training_admin_instance_count():
 
 
 def test_training_instance_admin_hides_inline_for_large_batches():
-    """Large attendance lists use linked admin pages instead of tabular inlines."""
+    """Large attendance lists drop the attendance inline but keep photographs."""
     instance = TrainingInstanceFactory.create()
     request = _admin_request()
     admin_obj = TrainingInstanceAdmin(TrainingInstance, AdminSite())
@@ -52,7 +52,9 @@ def test_training_instance_admin_hides_inline_for_large_batches():
             training_instance=instance,
         )
 
-    assert admin_obj.get_inline_instances(request, instance) == []
+    inlines = admin_obj.get_inline_instances(request, instance)
+    assert len(inlines) == 1
+    assert inlines[0].__class__.__name__ == "TrainingInstancePhotoInline"
 
     links = admin_obj.attendance_admin_links(instance)
     assert "View 150 attendees" in links
@@ -71,7 +73,8 @@ def test_training_instance_admin_keeps_inline_for_small_batches():
         training_instance=instance,
     )
 
-    assert len(admin_obj.get_inline_instances(request, instance)) == 1
+    # Photo inline + attendance inline.
+    assert len(admin_obj.get_inline_instances(request, instance)) == 2
     assert "attendance_admin_links" not in admin_obj.get_readonly_fields(
         request, instance
     )

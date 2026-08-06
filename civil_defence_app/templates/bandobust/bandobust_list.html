@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+
+{% block title %}Bandobust — Civil Defence{% endblock title %}
+
+{% block content %}
+<div class="container-fluid py-4">
+  <div class="d-flex align-items-center justify-content-between mb-3">
+    <div>
+      <h2 class="mb-0 fw-bold">Bandobust duties</h2>
+      <small class="text-muted">
+        {{ page_obj.paginator.count }} total
+        deployment{{ page_obj.paginator.count|pluralize }}
+      </small>
+    </div>
+    <div class="d-flex align-items-center gap-3">
+      {% if can_create %}
+        <a href="{% url 'bandobust:bandobust-create' %}"
+           class="btn btn-warning btn-sm">Log Bandobust</a>
+      {% endif %}
+      <nav aria-label="breadcrumb">
+        <ol class="breadcrumb mb-0">
+          <li class="breadcrumb-item"><a href="{% url 'home' %}">Home</a></li>
+          <li class="breadcrumb-item active">Bandobust</li>
+        </ol>
+      </nav>
+    </div>
+  </div>
+
+  <div class="card shadow-sm mb-3">
+    <div class="card-body py-2">
+      <form method="get" class="row g-2 align-items-end">
+        <div class="col-12 col-md-5">
+          <label for="q" class="form-label form-label-sm mb-1 fw-semibold">Search title</label>
+          <input type="text" id="q" name="q" value="{{ q }}"
+                 class="form-control form-control-sm" placeholder="Bandobust title…">
+        </div>
+        <div class="col-6 col-md-3">
+          <label for="unit" class="form-label form-label-sm mb-1 fw-semibold">Unit</label>
+          <select id="unit" name="unit" class="form-select form-select-sm">
+            <option value="">All Units</option>
+            {% for u in units %}
+              <option value="{{ u.pk }}" {% if selected_unit == u.pk|stringformat:"d" %}selected{% endif %}>{{ u.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-6 col-md-4 d-flex gap-2 align-items-end">
+          <button type="submit" class="btn btn-sm btn-primary">Filter</button>
+          <a href="{% url 'bandobust:bandobust-list' %}" class="btn btn-sm btn-outline-secondary">Clear</a>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card shadow-sm">
+    <div class="table-responsive">
+      <table class="table table-hover table-sm align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>Number</th>
+            <th>Title</th>
+            <th>Unit</th>
+            <th>Period</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for duty in duties %}
+            <tr>
+              <td>
+                <a href="{% url 'bandobust:bandobust-detail' duty.pk %}">
+                  {{ duty.bandobust_number|default:"—" }}
+                </a>
+              </td>
+              <td>{{ duty.title }}</td>
+              <td>{{ duty.unit.name }}</td>
+              <td class="text-nowrap small">
+                {{ duty.start_date|date:"d M Y" }} — {{ duty.end_date|date:"d M Y" }}
+              </td>
+              <td>
+                {% if duty.is_locked %}
+                  <span class="badge bg-secondary">Locked</span>
+                {% else %}
+                  <span class="badge bg-warning text-dark">Unlocked</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="5" class="text-muted text-center py-4">No Bandobust records yet.</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if page_obj.has_other_pages %}
+    <nav class="mt-3" aria-label="Bandobust pagination">
+      <ul class="pagination pagination-sm">
+        {% if page_obj.has_previous %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.previous_page_number }}&q={{ q }}&unit={{ selected_unit }}">Previous</a>
+          </li>
+        {% endif %}
+        <li class="page-item disabled">
+          <span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+        </li>
+        {% if page_obj.has_next %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.next_page_number }}&q={{ q }}&unit={{ selected_unit }}">Next</a>
+          </li>
+        {% endif %}
+      </ul>
+    </nav>
+  {% endif %}
+</div>
+{% endblock content %}

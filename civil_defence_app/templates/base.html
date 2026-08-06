@@ -13,6 +13,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description"
           content="Civil Defence personnel, units, training, equipment, fleet and incident response" />
+          <meta property="og:title" content="West Bengal Civil Defence">
+
+<meta property="og:description"
+      content="Civil Defence personnel, units, training, equipment, fleet and incident response">
+
+<meta property="og:type" content="website">
+
+<meta property="og:url"
+      content="{{ request.build_absolute_uri }}">
+
+<meta property="og:image"
+      content="{{ request.scheme }}://{{ request.get_host }}{% static 'images/og-home.jpg' %}">
+
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+
+<meta property="og:site_name" content="West Bengal Civil Defence">
+
+
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="West Bengal Civil Defence">
+<meta name="twitter:description"
+      content="Civil Defence personnel, units, training, equipment, fleet and incident response">
+<meta name="twitter:image"
+      content="https://civildefencewb.org/static/images/og-home.jpg">
+      
     <meta name="author" content="Sanjay Singh" />
     <link rel="icon" href="{% static 'images/favicons/favicon.ico' %}" />
     {% block css %}
@@ -82,10 +108,10 @@
                         </li>
                         <li>
                           <a class="dropdown-item"
-                             href="{% url 'personnel:office-duty-monthly' %}">Office duty (CSV)</a>
+                             href="{% url 'personnel:office-duty-monthly' %}">Monthly duty (CSV)</a>
                         </li>
                         <li>
-                          <a class="dropdown-item" href="{% url 'personnel:office-duty-status' %}">Office duty status</a>
+                          <a class="dropdown-item" href="{% url 'personnel:office-duty-status' %}">Monthly duty status</a>
                         </li>
                       </ul>
                     </li>
@@ -96,10 +122,10 @@
                          data-bs-toggle="dropdown"
                          aria-expanded="false">Training</a>
                       <ul class="dropdown-menu dropdown-menu-dark">
-                        <li>
+                        <!-- <li>
                           <a class="dropdown-item fw-semibold"
                              href="{% url 'training:training-coverage-summary' %}">Coverage by Unit</a>
-                        </li>
+                        </li> -->
                         <li>
                           <a class="dropdown-item" href="{% url 'training:training-list' %}">Programmes</a>
                         </li>
@@ -119,6 +145,22 @@
                         </li>
                       </ul>
                     </li>
+                    
+                    <li class="nav-item dropdown">
+                      <a class="nav-link dropdown-toggle"
+                         href="#"
+                         role="button"
+                         data-bs-toggle="dropdown"
+                         aria-expanded="false">Learn</a>
+                      <ul class="dropdown-menu dropdown-menu-dark">
+                        <li>
+                          <a class="dropdown-item"
+                             href="https://sanjaysingh13.github.io/rubblesim/"
+                             target="_blank"
+                             rel="noopener noreferrer">Rubble pile simulator</a>
+                        </li>
+                      </ul>
+                    </li>
                     <li class="nav-item dropdown">
                       <a class="nav-link dropdown-toggle {% if cur_app == 'incidents' %}active{% endif %}"
                          href="#"
@@ -129,7 +171,6 @@
                         <li>
                           <a class="dropdown-item" href="{% url 'incidents:incident-list' %}">All Incidents</a>
                         </li>
-                        {% if request.user.is_admin_role %}
                           <li>
                             <hr class="dropdown-divider" />
                           </li>
@@ -137,7 +178,25 @@
                             <a class="dropdown-item text-danger fw-semibold"
                                href="{% url 'incidents:incident-dispatch' %}">Log Incident</a>
                           </li>
-                        {% endif %}
+                      </ul>
+                    </li>
+                    <li class="nav-item dropdown">
+                      <a class="nav-link dropdown-toggle {% if cur_app == 'bandobust' %}active{% endif %}"
+                         href="#"
+                         role="button"
+                         data-bs-toggle="dropdown"
+                         aria-expanded="false">Bandobust</a>
+                      <ul class="dropdown-menu dropdown-menu-dark">
+                        <li>
+                          <a class="dropdown-item" href="{% url 'bandobust:bandobust-list' %}">All Bandobust</a>
+                        </li>
+                          <li>
+                            <hr class="dropdown-divider" />
+                          </li>
+                          <li>
+                            <a class="dropdown-item text-warning fw-semibold"
+                               href="{% url 'bandobust:bandobust-create' %}">Log Bandobust</a>
+                          </li>
                       </ul>
                     </li>
                     <li class="nav-item dropdown">
@@ -212,6 +271,17 @@
                           <a class="dropdown-item"
                              href="{% url 'admin:personnel_unit_changelist' %}">Unit Management</a>
                         </li>
+                        <li>
+                          <hr class="dropdown-divider" />
+                        </li>
+                        <li>
+                          <a class="dropdown-item"
+                             href="{% url 'training:training-list' %}">Add / Edit Training Programmes</a>
+                        </li>
+                        <li>
+                          <a class="dropdown-item"
+                             href="{% url 'training:training-programme-create' %}">+ New Training Programme</a>
+                        </li>
                       </ul>
                     </li>
                   {% elif request.user.is_unit_in_charge %}
@@ -235,6 +305,25 @@
                       </ul>
                     </li>
                     <li class="nav-item dropdown">
+                      <a class="nav-link dropdown-toggle {% if cur_app == 'bandobust' %}active{% endif %} fw-semibold"
+                         href="#"
+                         role="button"
+                         data-bs-toggle="dropdown"
+                         aria-expanded="false">Bandobust</a>
+                      <ul class="dropdown-menu dropdown-menu-dark">
+                        <li>
+                          <a class="dropdown-item" href="{% url 'bandobust:bandobust-list' %}">All Bandobust</a>
+                        </li>
+                        <li>
+                          <hr class="dropdown-divider" />
+                        </li>
+                        <li>
+                          <a class="dropdown-item text-warning fw-bold"
+                             href="{% url 'bandobust:bandobust-create' %}">&#x2795; Log Bandobust</a>
+                        </li>
+                      </ul>
+                    </li>
+                    <li class="nav-item dropdown">
                       <a class="nav-link dropdown-toggle {% if cur_app == 'personnel' %}active{% endif %}"
                          href="#"
                          role="button"
@@ -252,7 +341,7 @@
                         </li>
                         <li>
                           <a class="dropdown-item"
-                             href="{% url 'personnel:office-duty-monthly' %}">Office duty (CSV)</a>
+                             href="{% url 'personnel:office-duty-monthly' %}">Monthly duty (CSV)</a>
                         </li>
                       </ul>
                     </li>
@@ -351,6 +440,18 @@
                       <ul class="dropdown-menu dropdown-menu-dark">
                         <li>
                           <a class="dropdown-item" href="{% url 'incidents:incident-list' %}">Incident Log</a>
+                        </li>
+                      </ul>
+                    </li>
+                    <li class="nav-item dropdown">
+                      <a class="nav-link dropdown-toggle {% if cur_app == 'bandobust' %}active{% endif %}"
+                         href="#"
+                         role="button"
+                         data-bs-toggle="dropdown"
+                         aria-expanded="false">Bandobust</a>
+                      <ul class="dropdown-menu dropdown-menu-dark">
+                        <li>
+                          <a class="dropdown-item" href="{% url 'bandobust:bandobust-list' %}">Bandobust Log</a>
                         </li>
                       </ul>
                     </li>

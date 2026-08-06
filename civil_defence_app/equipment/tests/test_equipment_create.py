@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime
+
 import pytest
 from django.test import Client
 from django.urls import reverse
@@ -85,6 +87,9 @@ class TestEquipmentCreateAssetTag:
         assert eq.status == EquipmentStatus.FUNCTIONAL
         assert eq.category == EquipmentCategory.COMM
         assert eq.name == "Mega Phone with Sling"
+        # Default starting state: no log yet; first due = 1 Jul 2026 + 1 month.
+        assert eq.last_check_date is None
+        assert eq.next_due_date == datetime.date(2026, 8, 1)
 
     def test_second_item_gets_002(self, alipurduar_unit, mega_phone_type):
         Equipment.objects.create(

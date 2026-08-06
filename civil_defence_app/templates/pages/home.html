@@ -17,11 +17,7 @@
   {# Keep Bootstrap + project.css from base, then add homepage-only assets. #}
   {{ block.super }}
 
-  {#
-    Distinctive type (not Inter / Roboto / Arial / system):
-    - Barlow Condensed → strong poster-like brand wordmark
-    - Fraunces → soft serif for the tagline (human, warm contrast to the condensed brand)
-  #}
+  {#Distinctive type (not Inter / Roboto / Arial / system):- Barlow Condensed → strong poster-like brand wordmark- Fraunces → soft serif for the tagline (human, warm contrast to the condensed brand)#}
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600&display=swap"
@@ -29,6 +25,12 @@
 
   <link href="{% static 'css/home.css' %}" rel="stylesheet" />
 {% endblock css %}
+
+{# Homepage-only script: cycles the three language taglines. #}
+{% block javascript %}
+  {{ block.super }}
+  <script defer src="{% static 'js/home.js' %}"></script>
+{% endblock javascript %}
 
 {% block main %}
   {# Full-viewport hero. The image is the dominant plane (background), not an inset card. Composition budget: brand · one tagline · one CTA group · one photo. #}
@@ -54,10 +56,21 @@
       {# Brand is hero-level — large enough that removing the navbar still reads as Civil Defence. #}
       <p class="home-hero__brand">Civil Defence</p>
 
-      {# Exact tagline requested for this homepage. #}
-      <h1 class="home-hero__tagline">
-        Civil Defence, WB - We don't save just humans
-      </h1>
+      {# One visible tagline at a time (EN → BN → HI → EN…). data-home-tagline-rotator is the hook for static/js/home.js. aria-live announces language changes to screen readers.#}
+      <div class="home-hero__tagline-rotator"
+           data-home-tagline-rotator
+           data-interval-ms="10000"
+           aria-live="polite">
+        <h1 class="home-hero__tagline is-active" lang="en">
+          Civil Defence, WB - We don't save just humans
+        </h1>
+        <p class="home-hero__tagline" lang="bn" hidden>
+          সিভিল ডিফেন্স, পশ্চিমবঙ্গ — আমরা শুধু মানুষকেই উদ্ধার করি না।
+        </p>
+        <p class="home-hero__tagline" lang="hi" hidden>
+          सिविल डिफेन्स, पश्चिम बंगाल — हम सिर्फ़ इंसानों को ही नहीं बचाते।
+        </p>
+      </div>
 
       {# One CTA group: sign in when anonymous; open the workflow guide when signed in. #}
       <div class="home-hero__actions">

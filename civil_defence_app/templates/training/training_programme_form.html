@@ -1,29 +1,45 @@
 {% extends "base.html" %}
-{% block title %}New Training Programme — Civil Defence{% endblock title %}
+{% block title %}{% if is_edit %}Edit{% else %}New{% endif %} Training Programme — Civil Defence{% endblock title %}
 
 {% block content %}
-<div class="container-fluid py-4" style="max-width: 720px;">
+{# Wider layout so the syllabus table columns remain readable. #}
+<div class="container-fluid py-4" style="max-width: 960px;">
 
-  <div class="d-flex align-items-start justify-content-between mb-3">
+  <div class="d-flex align-items-start justify-content-between mb-3 flex-wrap gap-2">
     <div>
-      <h2 class="mb-0 fw-bold">New Training Programme</h2>
-      <small class="text-muted">Define a syllabus entry (Admin only).</small>
+      <h2 class="mb-0 fw-bold">{% if is_edit %}Edit Training Programme{% else %}New Training Programme{% endif %}</h2>
+      <small class="text-muted">
+        {% if is_edit %}
+          Update objective, eligibility, duration and syllabus (Admin only).
+        {% else %}
+          Define programme details and syllabus (Admin only).
+        {% endif %}
+      </small>
     </div>
     <nav aria-label="breadcrumb">
       <ol class="breadcrumb mb-0">
         <li class="breadcrumb-item"><a href="{% url 'home' %}">Home</a></li>
         <li class="breadcrumb-item"><a href="{% url 'training:training-list' %}">Training</a></li>
-        <li class="breadcrumb-item active">New programme</li>
+        {% if is_edit and object %}
+          <li class="breadcrumb-item"><a href="{% url 'training:training-detail' object.pk %}">{{ object.name }}</a></li>
+          <li class="breadcrumb-item active">Edit</li>
+        {% else %}
+          <li class="breadcrumb-item active">New programme</li>
+        {% endif %}
       </ol>
     </nav>
   </div>
 
-  <form method="post" novalidate class="card shadow-sm">
+  <form method="post" novalidate class="card shadow-sm" id="programme-form">
     <div class="card-body">
       {% csrf_token %}
       {% if form.non_field_errors %}
         <div class="alert alert-danger">{{ form.non_field_errors }}</div>
       {% endif %}
+      {% if syllabus_formset.non_form_errors %}
+        <div class="alert alert-danger">{{ syllabus_formset.non_form_errors }}</div>
+      {% endif %}
+
       <div class="mb-3">
         <label class="form-label fw-semibold" for="id_name">Name <span class="text-danger">*</span></label>
         {{ form.name }}
@@ -37,12 +53,135 @@
         <label class="form-label fw-semibold" for="id_description">Description</label>
         {{ form.description }}
       </div>
-      <div class="d-flex gap-2">
-        <button type="submit" class="btn btn-primary">Create programme</button>
-        <a href="{% url 'training:training-list' %}" class="btn btn-outline-secondary">Cancel</a>
+      <div class="mb-3">
+        <label class="form-label fw-semibold" for="id_objective">Objective</label>
+        {{ form.objective }}
+        {% for e in form.objective.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+      </div>
+      <div class="mb-3">
+        <label class="form-label fw-semibold" for="id_eligibility">Eligibility</label>
+        {{ form.eligibility }}
+        {% for e in form.eligibility.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+      </div>
+      <div class="mb-3">
+        <label class="form-label fw-semibold" for="id_duration">Duration</label>
+        {{ form.duration }}
+        <div class="form-text">Up to 250 characters (e.g. 5 days / 40 periods).</div>
+        {% for e in form.duration.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+      </div>
+
+      <hr class="my-4">
+      <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
+        <h3 class="h5 mb-0 fw-semibold">Syllabus</h3>
+        <button type="button" class="btn btn-sm btn-outline-primary" id="add-syllabus-row">+ Add row</button>
+      </div>
+      <p class="text-muted small mb-2">
+        Enter each topic as a row. Leave unused rows blank — they are ignored on save.
+        Tick Delete to remove an existing row.
+      </p>
+
+      {# Django management form: TOTAL_FORMS / INITIAL_FORMS / MIN_NUM / MAX_NUM #}
+      {{ syllabus_formset.management_form }}
+
+      <div class="table-responsive">
+        <table class="table table-sm table-bordered align-middle mb-0" id="syllabus-table">
+          <thead class="table-light">
+            <tr>
+              <th style="width: 4.5rem;">Sl No.</th>
+              <th>Subject</th>
+              <th style="width: 7.5rem;">Type of period</th>
+              <th style="width: 5.5rem;">No. of periods</th>
+              <th style="width: 4.5rem;" class="text-center">Delete</th>
+            </tr>
+          </thead>
+          <tbody id="syllabus-tbody">
+            {% for f in syllabus_formset %}
+            <tr class="syllabus-row">
+              <td>
+                {% for hidden in f.hidden_fields %}{{ hidden }}{% endfor %}
+                {{ f.id }}
+                {{ f.sl_no }}
+                {% for e in f.sl_no.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+              </td>
+              <td>
+                {{ f.subject }}
+                {% for e in f.subject.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+              </td>
+              <td>
+                {{ f.period_type }}
+                {% for e in f.period_type.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+              </td>
+              <td>
+                {{ f.number_of_periods }}
+                {% for e in f.number_of_periods.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+              </td>
+              <td class="text-center">
+                {% if f.DELETE %}{{ f.DELETE }}{% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      {# Empty row template cloned by JS when the admin clicks "+ Add row". #}
+      <template id="syllabus-empty-row">
+        <tr class="syllabus-row">
+          <td>
+            <input type="hidden" name="syllabus-__prefix__-id" id="id_syllabus-__prefix__-id">
+            <input type="hidden" name="syllabus-__prefix__-sort_order" value="0" id="id_syllabus-__prefix__-sort_order">
+            <input type="text" name="syllabus-__prefix__-sl_no" maxlength="3" class="form-control" style="min-width: 3.5rem;" id="id_syllabus-__prefix__-sl_no">
+          </td>
+          <td>
+            <input type="text" name="syllabus-__prefix__-subject" class="form-control" id="id_syllabus-__prefix__-subject">
+          </td>
+          <td>
+            <input type="text" name="syllabus-__prefix__-period_type" maxlength="10" class="form-control" style="min-width: 6rem;" id="id_syllabus-__prefix__-period_type">
+          </td>
+          <td>
+            <input type="text" name="syllabus-__prefix__-number_of_periods" maxlength="3" class="form-control" style="min-width: 3.5rem;" id="id_syllabus-__prefix__-number_of_periods">
+          </td>
+          <td class="text-center">
+            <input type="checkbox" name="syllabus-__prefix__-DELETE" id="id_syllabus-__prefix__-DELETE">
+          </td>
+        </tr>
+      </template>
+
+      <div class="d-flex gap-2 mt-4">
+        <button type="submit" class="btn btn-primary">
+          {% if is_edit %}Save changes{% else %}Create programme{% endif %}
+        </button>
+        {% if is_edit and object %}
+          <a href="{% url 'training:training-detail' object.pk %}" class="btn btn-outline-secondary">Cancel</a>
+        {% else %}
+          <a href="{% url 'training:training-list' %}" class="btn btn-outline-secondary">Cancel</a>
+        {% endif %}
       </div>
     </div>
   </form>
 
 </div>
 {% endblock content %}
+
+{% block inline_javascript %}
+{{ block.super }}
+<script>
+(function () {
+  // Runs at end of <body> so the syllabus table nodes already exist.
+  // Django formsets require TOTAL_FORMS to match the number of rows submitted.
+  // Each "+ Add row" clones the empty template and bumps TOTAL_FORMS by one.
+  var addBtn = document.getElementById("add-syllabus-row");
+  var tbody = document.getElementById("syllabus-tbody");
+  var totalInput = document.getElementById("id_syllabus-TOTAL_FORMS");
+  var emptyTpl = document.getElementById("syllabus-empty-row");
+  if (!addBtn || !tbody || !totalInput || !emptyTpl) return;
+
+  addBtn.addEventListener("click", function () {
+    var index = parseInt(totalInput.value, 10);
+    var html = emptyTpl.innerHTML.replace(/__prefix__/g, String(index));
+    tbody.insertAdjacentHTML("beforeend", html);
+    totalInput.value = index + 1;
+  });
+})();
+</script>
+{% endblock inline_javascript %}

@@ -24,6 +24,7 @@ UNIT_TO_DISTRICT.update(
         "KOLKATA (NSA)": "Kolkata",
         "KOLKATA (CSA)": "Kolkata",
         "KOLKATA (SSA)": "Kolkata",
+        "Kolkata, HQ": "Kolkata (Headquarter)",
         "HQ-Unit, Kolkata": "Kolkata (Headquarter)",
         "KALIMPOLNG": "Kalimpong",
         "PASCHIM BURDWAN": "Paschim Bardhaman",

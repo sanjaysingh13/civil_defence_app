@@ -8,7 +8,9 @@
     <div>
       <h2 class="mb-0 fw-bold text-warning">Overdue Maintenance</h2>
       <small class="text-muted">
-        Items whose maintenance check is overdue or has never been recorded.
+        Functional items whose scheduled next inspection date is in the past.
+        Items with no logs yet use a default first due date (1 Jul 2026 + periodicity)
+        and are not flagged solely for never having been inspected.
         As of {{ today|date:"d M Y" }}.
       </small>
     </div>

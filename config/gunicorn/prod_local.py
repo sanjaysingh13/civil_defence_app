@@ -31,7 +31,8 @@ _run_dir = _root / "run"
 _run_dir.mkdir(parents=True, exist_ok=True)
 
 wsgi_app = "config.wsgi:application"
-workers = multiprocessing.cpu_count() * 2 + 1
+#workers = multiprocessing.cpu_count() * 2 + 1
+workers = 4
 bind = "127.0.0.1:8000"
 accesslog = "-"
 errorlog = "-"

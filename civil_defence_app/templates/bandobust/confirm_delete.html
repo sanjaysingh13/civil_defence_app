@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+
+{% block title %}Confirm Delete — Bandobust — Civil Defence{% endblock title %}
+
+{% block content %}
+  <div class="container py-5">
+    <div class="row justify-content-center">
+      <div class="col-lg-7">
+        <div class="card border-danger shadow-sm">
+          <div class="card-header bg-danger text-white fw-semibold">Confirm deletion</div>
+          <div class="card-body">
+            <p>
+              Delete Bandobust
+              <strong>{{ object.bandobust_number }} — {{ object.title }}</strong>?
+            </p>
+            <p class="text-danger mb-0">
+              Volunteer assignments and equipment allocations will also be deleted.
+              This action cannot be undone.
+            </p>
+          </div>
+          <div class="card-footer d-flex gap-2">
+            <form method="post">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-danger">Delete permanently</button>
+            </form>
+            <a href="{% url 'bandobust:bandobust-detail' object.pk %}"
+               class="btn btn-outline-secondary">Cancel</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+{% endblock content %}

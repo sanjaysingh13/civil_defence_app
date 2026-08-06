@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block title %}
-  Office duty (monthly CSV) — Civil Defence
+  Monthly duty (CSV) — Civil Defence
 {% endblock title %}
 {% block bodyclass %}
   bg-light
@@ -13,17 +13,21 @@
         <li class="breadcrumb-item">
           <a href="{% url 'personnel:unit-list' %}">Personnel</a>
         </li>
-        <li class="breadcrumb-item active" aria-current="page">Office duty (CSV)</li>
+        <li class="breadcrumb-item active" aria-current="page">Monthly duty (CSV)</li>
       </ol>
     </nav>
-    <h1 class="h3 mb-3">Office duty — monthly CSV</h1>
+    <h1 class="h3 mb-3">Monthly duty — Office / QRT CSV</h1>
     <p class="text-muted">
-      Download a blank template listing your unit’s active volunteers, enter <strong>days worked in office</strong>
-      in the last column, then upload the filled file. Data is stored per volunteer per calendar month; re-uploading replaces values for that month.
+      Download a blank template listing active volunteers for your unit
+      (and any child units, when your unit is a parent such as an HQ),
+      enter <strong>days worked</strong> and <strong>nature of duty</strong>
+      (<code>O</code> = Office, <code>Q</code> = QRT), then upload the filled file.
+      A volunteer may be either Office or QRT in a given month — not both.
+      Data is stored per volunteer per calendar month; re-uploading replaces values for that month.
     </p>
     {% if is_personnel_admin %}
       <p class="small">
-        <a href="{% url 'personnel:office-duty-status' %}">Office duty submission status (all units)</a>
+        <a href="{% url 'personnel:office-duty-status' %}">Monthly duty submission status (all units)</a>
       </p>
     {% endif %}
     <div class="row g-4">
@@ -96,12 +100,17 @@
     <div class="card mt-4 border-info">
       <div class="card-body small">
         <strong>CSV format (UTF-8):</strong>
-        <code>serial_no</code>, <code>name</code>, <code>volunteer_id</code>, <code>days_worked</code>.
-        Keep existing rows unchanged in the first three columns; enter only <code>days_worked</code>.
+        <code>serial_no</code>, <code>name</code>, <code>volunteer_id</code>,
+        <code>unit</code>, <code>days_worked</code>, <code>nature_of_duty</code>.
+        Keep existing rows unchanged in the first columns; enter
+        <code>days_worked</code> and <code>nature_of_duty</code>
+        (<code>O</code> = Office duty, <code>Q</code> = QRT duty).
+        Blank <code>nature_of_duty</code> defaults to Office.
         If a volunteer is missing from the list, append a new row at the bottom with
-        <code>name</code> and <code>days_worked</code>, leaving <code>serial_no</code> and
-        <code>volunteer_id</code> empty. The system will create that volunteer and auto-assign serial number.
-        Leave <code>days_worked</code> empty or <code>0</code> for no office days.
+        <code>name</code>, <code>days_worked</code>, and <code>nature_of_duty</code>, leaving
+        <code>serial_no</code> and <code>volunteer_id</code> empty. The system will create that
+        volunteer and auto-assign serial number.
+        Leave <code>days_worked</code> empty or <code>0</code> for no duty days that month.
       </div>
     </div>
   </div>

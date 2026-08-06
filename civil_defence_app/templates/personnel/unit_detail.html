@@ -69,7 +69,10 @@ Context variables from UnitDetailView:
             <tr>
               <td class="text-center text-muted">{{ forloop.counter }}</td>
               <td>{{ vol.serial_no }}</td>
-              <td class="fw-semibold">{{ vol.name }}</td>
+              {# Name links to the volunteer detail page (View button remains as a secondary affordance). #}
+              <td class="fw-semibold">
+                <a href="{% url 'personnel:volunteer-detail' vol.pk %}">{{ vol.name }}</a>
+              </td>
               <td class="text-truncate" style="max-width:160px" title="{{ vol.block }}">
                 {{ vol.block|default:"—" }}
               </td>

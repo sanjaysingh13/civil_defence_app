@@ -28,6 +28,7 @@ from django.db.models import Count
 from django.db.models import Q
 from django.http import HttpResponse
 from django.http import HttpResponseBadRequest
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -54,6 +55,8 @@ from .permissions import can_create_office_duty
 from .permissions import is_personnel_admin
 from .service_log import build_service_log_rows
 from .service_log import build_year_summary
+from .volunteer_scope import can_search_volunteers_for_selection
+from .volunteer_scope import search_active_volunteers
 
 User = get_user_model()
 
@@ -193,9 +196,9 @@ class VolunteerDetailView(LoginRequiredMixin, DetailView):
     """
     Full detail card for a single Volunteer.
 
-    Adds a combined service log: *incident* deployments (team operation via
-    IncidentAssignment) plus *individual* office duty from monthly CSV
-    aggregates. Year-wise day summaries for wage-style reporting.
+    Adds a combined service log: incident deployments (experience only),
+    monthly Office/QRT CSV duty, and Bandobust date ranges. Year totals for
+    days served use Office + QRT + Bandobust only.
     """
 
     model = Volunteer
@@ -203,12 +206,16 @@ class VolunteerDetailView(LoginRequiredMixin, DetailView):
 
     def get_queryset(self):
         # Prefetch the assigners so the deployment log can show who authorized
-        # each duty without N+1 queries (incident UIC/Admin or CSV uploader).
+        # each duty without N+1 queries (incident UIC/Admin, CSV uploader, or
+        # Bandobust creator).
         return Volunteer.objects.select_related("unit").prefetch_related(
             "training_attendances__training_instance__training",
+            "training_attendances__enrolled_by",
             "incident_assignments__incident",
             "incident_assignments__assigned_by",
             "office_duty_months__recorded_by",
+            "bandobust_assignments__bandobust",
+            "bandobust_assignments__assigned_by",
         )
 
     def get_context_data(self, **kwargs):
@@ -416,7 +423,7 @@ class OfficeDutyMonthlyUploadView(LoginRequiredMixin, UserPassesTestMixin, View)
             return redirect("personnel:office-duty-monthly")
         messages.success(
             request,
-            f"Imported office duty for {count} volunteer(s) — {unit.name} {year}-{month:02d}.",
+            f"Imported monthly duty for {count} volunteer(s) — {unit.name} {year}-{month:02d}.",
         )
         return redirect("personnel:office-duty-monthly")
 
@@ -549,3 +556,40 @@ class OfficeDutyEmailTemplateToUICView(LoginRequiredMixin, UserPassesTestMixin, 
         return redirect(
             f"{reverse('personnel:office-duty-status')}?st-year={year}&st-month={month}"
         )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# VOLUNTEER AUTOCOMPLETE SEARCH (shared by Incident / Training / Bandobust)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class VolunteerSearchView(LoginRequiredMixin, UserPassesTestMixin, View):
+    """
+    JSON helper for jQuery UI Autocomplete across apps.
+
+    Response shape: ``{"results": [{"id": pk, "label": "..."}, ...]}``.
+
+    Admin searches every active volunteer statewide. UIC searches their
+    managed unit tree (own unit + descendants). Anonymous users are redirected
+    to login; authenticated users without selection rights get JSON 403.
+    """
+
+    def test_func(self) -> bool:
+        # Gate on the shared helper so Incident / Training / Bandobust stay aligned.
+        return can_search_volunteers_for_selection(self.request.user)
+
+    def handle_no_permission(self):
+        # Anonymous → LoginRequiredMixin redirect. Authenticated-but-forbidden →
+        # JSON 403 so autocomplete XHR does not follow an HTML login page.
+        if not self.request.user.is_authenticated:
+            return LoginRequiredMixin.handle_no_permission(self)
+        return JsonResponse({"results": [], "detail": "forbidden"}, status=403)
+
+    def get(self, request, *args, **kwargs):
+        # ``q`` is the typed prefix from jQuery UI; empty → no DB work.
+        results = search_active_volunteers(
+            request.user,
+            request.GET.get("q", ""),
+            unit=getattr(request.user, "unit", None),
+        )
+        return JsonResponse({"results": results})

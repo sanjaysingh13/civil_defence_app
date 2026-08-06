@@ -11,7 +11,8 @@ Three forms handle the Unit In-Charge's incident workflow:
           d) select vehicles from the unit's fleet (optional)
 
         The volunteer / equipment / vehicle querysets are scoped to the
-        user's own unit, so he only ever sees his district's resources.
+        owning unit and any descendant units (parent–child Unit tree), so
+        an HQ Unit In-Charge can draw resources from child units.
 
   2. IncidentReportForm
         After operations conclude, the Unit In-Charge fills this to:
@@ -103,9 +104,9 @@ class IncidentDispatchForm(forms.ModelForm):
         rows after the Incident is saved.
 
       - ``__init__`` receives ``unit=`` from the view to scope equipment and
-        vehicles querysets.  Use :meth:`volunteers_for_dispatch` and
-        :attr:`assignment_role_choices` in the template for the autocomplete
-        and per-row role dropdowns.
+        vehicles querysets.  Volunteer pick-lists use ``statewide_volunteers``:
+        Admin → every active volunteer in the State; UIC → owning unit tree.
+        The template autocomplete hits ``personnel:volunteer-search`` (AJAX).
 
     Widget choices:
       - Equipment and vehicles use SelectMultiple list-boxes (Ctrl/Cmd multi-select).
@@ -128,7 +129,7 @@ class IncidentDispatchForm(forms.ModelForm):
         required=False,
         label=_("Equipment to Deploy (optional)"),
         help_text=_(
-            "Select one or more functional equipment items from your unit's inventory."
+            "Select one or more functional equipment items from units you manage."
         ),
         widget=forms.SelectMultiple(
             attrs={
@@ -144,7 +145,7 @@ class IncidentDispatchForm(forms.ModelForm):
         queryset=Vehicle.objects.none(),
         required=False,
         label=_("Vehicles to Dispatch (optional)"),
-        help_text=_("Select one or more available vehicles from your unit's fleet."),
+        help_text=_("Select one or more available vehicles from units you manage."),
         widget=forms.SelectMultiple(
             attrs={
                 "class": "form-select",
@@ -208,22 +209,28 @@ class IncidentDispatchForm(forms.ModelForm):
         *args,
         unit=None,
         allow_unit_selection: bool = False,
+        statewide_volunteers: bool = False,
         **kwargs,
     ):
         """
-        Override __init__ to inject the unit and filter all three
-        resource querysets to that unit's inventory.
+        Override __init__ to inject the owning unit and filter resource
+        querysets to that unit plus its descendants.
 
         Parameters
         ----------
         unit : personnel.Unit | None
-            The Unit object of the logged-in Unit In-Charge.
-            Passed as a keyword argument from the view.
+            Owning unit for the incident (UIC home unit, or Admin pick).
+            Equipment/vehicles expand via ``unit.managed_unit_ids()``.
+        statewide_volunteers : bool
+            When True (Admin), volunteer selection is every active volunteer
+            in the State. When False (UIC), volunteers follow the managed tree.
         """
         # Call the parent __init__ first so self.fields is populated.
         super().__init__(*args, **kwargs)
 
         self._allow_unit_selection = allow_unit_selection
+        # Admin HQ operators may enrol responders from any unit statewide.
+        self._statewide_volunteers = statewide_volunteers
         if allow_unit_selection:
             self.fields["unit"].required = True
             if unit is not None:
@@ -231,19 +238,26 @@ class IncidentDispatchForm(forms.ModelForm):
         else:
             self.fields.pop("unit")
 
-        # Unit is required for validating assignment_volunteer PKs and for
-        # volunteers_for_dispatch in the template.
+        # Owning unit is required for the Incident.unit FK and for equipment /
+        # vehicle querysets. Responders may still come from outside that tree
+        # when ``statewide_volunteers`` is True.
         self._unit = unit
+        # Cache the managed pk list once so equipment/vehicle filters and UIC
+        # volunteer scope share the same tree walk.
+        self._managed_unit_ids = unit.managed_unit_ids() if unit is not None else []
 
         if unit:
             # Equipment that is functional (status="OK") — don't show items under repair.
+            # ``unit_id__in`` includes child units when ``unit`` is a parent HQ.
             self.fields["equipment_items"].queryset = Equipment.objects.filter(
-                unit=unit, status="OK"
-            ).order_by("category", "name")
+                unit_id__in=self._managed_unit_ids,
+                status="OK",
+            ).order_by("unit__name", "category", "name")
             # Only AVAILABLE vehicles — deployed or maintenance vehicles can't be sent.
             self.fields["vehicles"].queryset = Vehicle.objects.filter(
-                unit=unit, status="AVAILABLE"
-            ).order_by("vehicle_type", "registration_no")
+                unit_id__in=self._managed_unit_ids,
+                status="AVAILABLE",
+            ).order_by("unit__name", "vehicle_type", "registration_no")
 
         # Pre-populate start_time with the current local time so the user
         # doesn't have to type it manually for an urgent dispatch.
@@ -256,32 +270,60 @@ class IncidentDispatchForm(forms.ModelForm):
         """(value, label) tuples for IncidentAssignmentRole — template role <select>s."""
         return IncidentAssignmentRole.choices
 
-    def volunteers_for_dispatch(self):
+    def _volunteer_pool_queryset(self):
         """
-        Active volunteers in the UIC's unit, ordered by name.
+        Active volunteers allowed for this form (no edit-time exclusions).
 
-        Used by the dispatch template for autocomplete source data and empty-state checks.
+        Admin (``statewide_volunteers``): every active volunteer.
+        UIC: owning unit + descendants. Empty when UIC has no unit context.
         """
+        if self._statewide_volunteers:
+            return (
+                Volunteer.objects.filter(is_active=True)
+                .select_related("unit")
+                .order_by("unit__name", "name")
+            )
         if self._unit is None:
             return Volunteer.objects.none()
-        return Volunteer.objects.filter(unit=self._unit, is_active=True).order_by(
-            "name"
+        return (
+            Volunteer.objects.filter(
+                unit_id__in=self._managed_unit_ids,
+                is_active=True,
+            )
+            .select_related("unit")
+            .order_by("unit__name", "name")
         )
+
+    def _volunteer_label(self, vol: Volunteer) -> str:
+        """Display label for chips / failed-POST rebuild (unit when multi-scope)."""
+        from civil_defence_app.personnel.volunteer_scope import (
+            volunteer_autocomplete_label,
+        )
+
+        # Statewide Admin or multi-unit UIC tree → show "Name (Unit)".
+        show_unit = self._statewide_volunteers or len(self._managed_unit_ids) > 1
+        return volunteer_autocomplete_label(vol, show_unit=show_unit)
+
+    def volunteers_for_dispatch(self):
+        """
+        Active volunteers available for dispatch (empty-state checks / tests).
+
+        Live autocomplete uses ``personnel:volunteer-search`` instead of
+        embedding this list in the page (statewide Admin pools are too large).
+        """
+        return self._volunteer_pool_queryset()
 
     def volunteers_for_dispatch_json(self) -> list[dict[str, str]]:
         """
-        Autocomplete source data as plain dicts (value=PK, label=name).
+        Legacy JSON list of {value, label} for tests and any non-AJAX callers.
 
-        Rendered with the ``json_script`` template filter so the volunteer list
-        lives in a ``<script type="application/json">`` block instead of being
-        interpolated inside JavaScript. This keeps HTML/JS formatters (djLint /
-        Prettier) from mangling Django ``{% for %}`` tags wedged into JS array
-        literals.
+        Prefer the shared AJAX search endpoint in templates — embedding the
+        full statewide Admin pool in ``json_script`` does not scale.
         """
-        return [
-            {"value": str(vol.pk), "label": vol.name}
-            for vol in self.volunteers_for_dispatch()
-        ]
+        rows: list[dict[str, str]] = []
+        for vol in self.volunteers_for_dispatch():
+            rows.append({"value": str(vol.pk), "label": self._volunteer_label(vol)})
+        return rows
 
     def assignment_role_choices_json(self) -> list[dict[str, str]]:
         """
@@ -321,9 +363,10 @@ class IncidentDispatchForm(forms.ModelForm):
                     },
                 )
                 continue
-            vol = Volunteer.objects.filter(pk=pk_int).first()
+            vol = Volunteer.objects.filter(pk=pk_int).select_related("unit").first()
             if vol is not None:
-                display_name = vol.name
+                # Reuse the same label rules as autocomplete (unit when multi-scope).
+                display_name = self._volunteer_label(vol)
             rows.append(
                 {
                     "value": str(pk_int),
@@ -337,6 +380,9 @@ class IncidentDispatchForm(forms.ModelForm):
         """
         Build ``dispatch_assignments`` from POST lists ``assignment_volunteer``
         and ``assignment_role`` (same length, one role per volunteer).
+
+        Volunteer PKs are re-checked against the Admin/UIC pool so crafted
+        POSTs cannot enrol out-of-scope people.
         """
         cleaned_data = super().clean()
 
@@ -375,13 +421,10 @@ class IncidentDispatchForm(forms.ModelForm):
             except (TypeError, ValueError) as exc:
                 raise ValidationError(_("Invalid volunteer selection.")) from exc
 
+        # Same Admin/UIC scope as autocomplete — never trust client-only filters.
         allowed_volunteers = {
             v.pk: v
-            for v in Volunteer.objects.filter(
-                unit=self._unit,
-                is_active=True,
-                pk__in=parsed_ids,
-            )
+            for v in self._volunteer_pool_queryset().filter(pk__in=parsed_ids)
         }
 
         pairs: list[tuple[Volunteer, str]] = []
@@ -420,12 +463,21 @@ class IncidentEditForm(IncidentDispatchForm):
         excluded from the pick-lists so duplicates cannot be added.
     """
 
-    def __init__(self, *args, incident=None, unit=None, **kwargs):
+    def __init__(
+        self,
+        *args,
+        incident=None,
+        unit=None,
+        statewide_volunteers: bool = False,
+        **kwargs,
+    ):
         self._incident = incident
+        # Forward statewide_volunteers so Admin edit can still add any responder.
         super().__init__(
             *args,
             unit=unit,
             allow_unit_selection=False,
+            statewide_volunteers=statewide_volunteers,
             **kwargs,
         )
 
@@ -507,13 +559,11 @@ class IncidentEditForm(IncidentDispatchForm):
                     _("One or more selected volunteers are already assigned to this incident."),
                 )
 
+        # Use the base pool (not volunteers_for_dispatch) so already-assigned
+        # people hit the explicit overlap error above instead of "unknown".
         allowed_volunteers = {
             v.pk: v
-            for v in Volunteer.objects.filter(
-                unit=self._unit,
-                is_active=True,
-                pk__in=parsed_ids,
-            )
+            for v in self._volunteer_pool_queryset().filter(pk__in=parsed_ids)
         }
 
         pairs: list[tuple[Volunteer, str]] = []

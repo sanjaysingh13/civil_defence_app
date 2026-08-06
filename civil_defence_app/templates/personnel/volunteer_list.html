@@ -91,7 +91,10 @@
             <tr>
               <td class="text-center text-muted">{{ page_obj.start_index|add:forloop.counter0 }}</td>
               <td>{{ vol.serial_no }}</td>
-              <td class="fw-semibold">{{ vol.name }}</td>
+              {# Name links to the volunteer detail page (View button remains as a secondary affordance). #}
+              <td class="fw-semibold">
+                <a href="{% url 'personnel:volunteer-detail' vol.pk %}">{{ vol.name }}</a>
+              </td>
               <td>
                 <a href="{% url 'personnel:unit-detail' vol.unit.pk %}" class="text-decoration-none">
                   {{ vol.unit.name }}

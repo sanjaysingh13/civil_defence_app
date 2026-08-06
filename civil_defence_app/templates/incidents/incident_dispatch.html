@@ -84,7 +84,11 @@
               <p class="fw-semibold mb-1">Volunteers ({{ incident.assignments.count }})</p>
               <ul class="mb-2">
                 {% for a in incident.assignments.all %}
-                  <li>{{ a.volunteer.name }} — {{ a.get_role_display }}</li>
+                  {# Name links to the volunteer detail page. #}
+                  <li>
+                    <a href="{% url 'personnel:volunteer-detail' a.volunteer.pk %}">{{ a.volunteer.name }}</a>
+                    — {{ a.get_role_display }}
+                  </li>
                 {% endfor %}
               </ul>
             {% endif %}
@@ -225,7 +229,7 @@
                 </div>
                 <div id="id_dispatch_assignment_rows" class="d-flex flex-column gap-2"></div>
                 {% if not form.volunteers_for_dispatch.exists %}
-                  <div class="alert alert-warning py-1 px-2 mt-1 small">No active volunteers found for your unit.</div>
+                  <div class="alert alert-warning py-1 px-2 mt-1 small">No active volunteers found in scope.</div>
                 {% endif %}
               </div>
               <div>
@@ -290,13 +294,13 @@
 {% block inline_javascript %}
   {# Data feeds the JS below via json_script so no {% templatetag openblock %} for {% templatetag closeblock %} loops sit inside JavaScript — that kept HTML/JS formatters from corrupting the Django tags. #}
   {{ form.posted_dispatch_rows|json_script:"id-dispatch-rows-initial" }}
-  {{ form.volunteers_for_dispatch_json|json_script:"id-dispatch-volunteers" }}
   {{ form.assignment_role_choices_json|json_script:"id-dispatch-roles" }}
   <script>
     (function() {
       /*
-       * Admins establish the owning unit before selecting resources. Reloading
-       * with a GET lets Django rebuild every queryset for that single unit.
+       * Admins establish the owning unit before selecting equipment/vehicles.
+       * Volunteer search is statewide for Admin (AJAX), so unit reload mainly
+       * refreshes gear querysets.
        */
       var unitSelect = document.getElementById("id_unit");
       if (unitSelect) {
@@ -311,8 +315,9 @@
       }
 
       /*
-       * Incident dispatch: autocomplete + one row per volunteer (hidden PK + role &lt;select&gt;).
-       * Waits for window "load" so deferred jQuery / jQuery UI from the head are available.
+       * Incident dispatch: AJAX autocomplete + one row per volunteer
+       * (hidden PK + role &lt;select&gt;). Waits for window "load" so deferred
+       * jQuery / jQuery UI from the head are available.
        */
       window.addEventListener("load", function() {
         if (typeof jQuery === "undefined" || !jQuery.ui || !jQuery.ui.autocomplete) {
@@ -325,9 +330,10 @@
           return;
         }
 
-        // Read autocomplete + role data from the json_script blocks rendered above.
-        // parseJsonScript returns [] if a block is missing or malformed, so the
-        // rest of the widget still initialises safely.
+        // Shared personnel search: Admin = statewide, UIC = managed unit tree.
+        var searchUrl = "{% url 'personnel:volunteer-search' %}";
+
+        // Role dropdown options stay embedded (small fixed list).
         function parseJsonScript(id) {
           var node = document.getElementById(id);
           if (!node || !node.textContent) {
@@ -340,7 +346,6 @@
           }
         }
 
-        var allVolunteers = parseJsonScript("id-dispatch-volunteers");
         var roleChoices = parseJsonScript("id-dispatch-roles");
 
         function selectedIds() {
@@ -396,27 +401,25 @@
             /* ignore */ }
         }
 
-        if (allVolunteers.length === 0) {
-          return;
-        }
-
         $input.autocomplete({
           minLength: 1,
           source: function(request, response) {
-            var term = $.ui.autocomplete.escapeRegex(request.term);
-            var re = new RegExp(term, "i");
-            var taken = selectedIds();
-            var out = [];
-            for (var j = 0; j < allVolunteers.length; j++) {
-              var item = allVolunteers[j];
-              if (taken.indexOf(item.value) !== -1) {
-                continue;
-              }
-              if (re.test(item.label)) {
-                out.push(item);
-              }
-            }
-            response(out.slice(0, 80));
+            // Server applies Admin/UIC scope; client only drops already-picked PKs.
+            $.getJSON(searchUrl, { q: request.term })
+              .done(function(data) {
+                var taken = selectedIds();
+                var out = (data.results || []).filter(function(item) {
+                  return taken.indexOf(String(item.id)) === -1;
+                });
+                response(
+                  $.map(out, function(item) {
+                    return { label: item.label, value: String(item.id) };
+                  })
+                );
+              })
+              .fail(function() {
+                response([]);
+              });
           },
           select: function(event, ui) {
             addRow(ui.item.label, ui.item.value);

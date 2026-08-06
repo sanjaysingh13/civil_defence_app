@@ -93,16 +93,45 @@ body.page-home > .container.mt-3 > .alert {
   animation: home-hero-rise 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.home-hero__tagline {
+/*
+  Tagline rotator: inactive lines are taken out of flow (absolute) so only the
+  active line sets the height. Fade-in is applied when .is-active is added.
+*/
+.home-hero__tagline-rotator {
+  position: relative;
   margin: 0 0 1.75rem;
+  max-width: 18ch;
+  /* Motion 3: whole rotator rises once on first paint (with the brand). */
+  animation: home-hero-rise 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.18s both;
+}
+
+.home-hero__tagline {
+  margin: 0;
   max-width: 18ch;
   font-family: var(--home-font-tagline);
   font-weight: 500;
   font-size: clamp(1.35rem, 3.4vw, 2.05rem);
   line-height: 1.25;
   color: rgba(244, 241, 232, 0.92);
-  /* Motion 3: tagline follows the brand. */
-  animation: home-hero-rise 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.18s both;
+}
+
+/* Hidden siblings sit on top of the active slot without affecting layout. */
+.home-hero__tagline-rotator .home-hero__tagline:not(.is-active) {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Active line is in normal flow and fades in when the class is applied. */
+.home-hero__tagline-rotator .home-hero__tagline.is-active {
+  position: relative;
+  opacity: 1;
+  visibility: visible;
+  animation: home-tagline-fade-in 0.85s ease both;
 }
 
 .home-hero__actions {
@@ -156,11 +185,26 @@ body.page-home > .container.mt-3 > .alert {
   }
 }
 
+/* Soft opacity-only fade when a language becomes active. */
+@keyframes home-tagline-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .home-hero__photo,
   .home-hero__brand,
-  .home-hero__tagline,
+  .home-hero__tagline-rotator,
   .home-hero__actions {
+    animation: none;
+  }
+
+  /* Instant show/hide — JS also stops the 10s cycle when this media query matches. */
+  .home-hero__tagline-rotator .home-hero__tagline.is-active {
     animation: none;
   }
 }
@@ -175,6 +219,7 @@ body.page-home > .container.mt-3 > .alert {
     padding-left: clamp(2rem, 8vw, 7rem);
   }
 
+  .home-hero__tagline-rotator,
   .home-hero__tagline {
     max-width: 22ch;
   }

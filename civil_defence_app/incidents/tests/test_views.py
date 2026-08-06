@@ -372,13 +372,15 @@ class TestIncidentDetailView:
         response = client.get(url)
         assert response.context["can_edit"] is True
 
-    def test_can_edit_false_for_closed_incident(self):
+    def test_can_edit_true_for_owning_uic_on_closed_incident(self):
         uic = UICUserFactory.create()
         incident = IncidentFactory.create(unit=uic.unit, status=IncidentStatus.CLOSED)
         client = login_client(uic)
         url = reverse("incidents:incident-detail", kwargs={"pk": incident.pk})
         response = client.get(url)
-        assert response.context["can_edit"] is False
+        assert response.context["can_edit"] is True
+        assert response.context["can_delete"] is True
+        assert response.context["can_delete_assignments"] is True
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -396,19 +398,20 @@ class TestIncidentEditView:
         assert response.status_code == 200
         assert response.context["is_edit"] is True
 
+    def test_owning_uic_can_get_edit_form_for_closed_incident(self):
+        uic = UICUserFactory.create()
+        incident = IncidentFactory.create(unit=uic.unit, status=IncidentStatus.CLOSED)
+        client = login_client(uic)
+        url = reverse("incidents:incident-edit", kwargs={"pk": incident.pk})
+        response = client.get(url)
+        assert response.status_code == 200
+        assert response.context["is_edit"] is True
+
     def test_different_unit_uic_gets_404(self):
         uic_a = UICUserFactory.create()
         uic_b = UICUserFactory.create()
         incident = IncidentFactory.create(unit=uic_a.unit)
         client = login_client(uic_b)
-        url = reverse("incidents:incident-edit", kwargs={"pk": incident.pk})
-        response = client.get(url)
-        assert response.status_code == 403
-
-    def test_closed_incident_redirects_to_detail(self):
-        uic = UICUserFactory.create()
-        incident = IncidentFactory.create(unit=uic.unit, status=IncidentStatus.CLOSED)
-        client = login_client(uic)
         url = reverse("incidents:incident-edit", kwargs={"pk": incident.pk})
         response = client.get(url)
         assert response.status_code == 403
@@ -647,26 +650,29 @@ class TestIncidentDeleteView:
         assert response.status_code == 302
         assert Incident.objects.filter(pk=incident.pk).exists() is False
 
-    def test_uic_cannot_delete_cross_unit_or_closed_incident(self):
+    def test_owning_uic_can_delete_closed_incident(self):
+        uic = UICUserFactory.create()
+        incident = IncidentFactory.create(unit=uic.unit, status=IncidentStatus.CLOSED)
+        client = login_client(uic)
+        url = reverse("incidents:incident-delete", kwargs={"pk": incident.pk})
+
+        assert client.get(url).status_code == 200
+        response = client.post(url)
+
+        assert response.status_code == 302
+        assert Incident.objects.filter(pk=incident.pk).exists() is False
+
+    def test_uic_cannot_delete_cross_unit_incident(self):
         uic = UICUserFactory.create()
         cross_unit = IncidentFactory.create(status=IncidentStatus.OPEN)
-        own_closed = IncidentFactory.create(
-            unit=uic.unit,
-            status=IncidentStatus.CLOSED,
-        )
         client = login_client(uic)
 
         cross_response = client.post(
             reverse("incidents:incident-delete", kwargs={"pk": cross_unit.pk}),
         )
-        closed_response = client.post(
-            reverse("incidents:incident-delete", kwargs={"pk": own_closed.pk}),
-        )
 
         assert cross_response.status_code == 403
-        assert closed_response.status_code == 403
         assert Incident.objects.filter(pk=cross_unit.pk).exists()
-        assert Incident.objects.filter(pk=own_closed.pk).exists()
 
     def test_admin_can_delete_closed_cross_unit_incident(self):
         admin = AdminUserFactory.create()
@@ -797,3 +803,94 @@ class TestAdminIncidentDispatch:
         assert response.status_code == 302
         incident = Incident.objects.get(title="Admin-created incident")
         assert incident.unit_id == volunteer.unit_id
+
+
+# Removing a dispatched volunteer: Admin, owning UIC, or Django superuser.
+class TestIncidentAssignmentDeleteView:
+    def _make_assignment(self):
+        uic = UICUserFactory.create()
+        incident = IncidentFactory.create(unit=uic.unit)
+        volunteer = VolunteerFactory.create(unit=uic.unit, name="Scene Volunteer")
+        assignment = IncidentAssignment.objects.create(
+            incident=incident,
+            volunteer=volunteer,
+            assigned_by=uic,
+        )
+        return uic, incident, assignment
+
+    def test_superuser_can_delete_assignment_via_post(self):
+        _uic, incident, assignment = self._make_assignment()
+        superuser = AdminUserFactory.create(is_superuser=True)
+        client = login_client(superuser)
+        url = reverse(
+            "incidents:incident-assignment-delete",
+            kwargs={"pk": assignment.pk},
+        )
+
+        response = client.post(url)
+
+        assert response.status_code == 302
+        assert response.url == reverse(
+            "incidents:incident-detail",
+            kwargs={"pk": incident.pk},
+        )
+        assert IncidentAssignment.objects.filter(pk=assignment.pk).exists() is False
+
+    def test_admin_can_delete_assignment_without_superuser(self):
+        _uic, incident, assignment = self._make_assignment()
+        admin = AdminUserFactory.create(is_superuser=False)
+        client = login_client(admin)
+        url = reverse(
+            "incidents:incident-assignment-delete",
+            kwargs={"pk": assignment.pk},
+        )
+
+        response = client.post(url)
+
+        assert response.status_code == 302
+        assert IncidentAssignment.objects.filter(pk=assignment.pk).exists() is False
+
+    def test_owning_uic_can_delete_assignment(self):
+        uic, incident, assignment = self._make_assignment()
+        client = login_client(uic)
+        url = reverse(
+            "incidents:incident-assignment-delete",
+            kwargs={"pk": assignment.pk},
+        )
+
+        response = client.post(url)
+
+        assert response.status_code == 302
+        assert response.url == reverse(
+            "incidents:incident-detail",
+            kwargs={"pk": incident.pk},
+        )
+        assert IncidentAssignment.objects.filter(pk=assignment.pk).exists() is False
+
+    def test_other_unit_uic_cannot_delete_assignment(self):
+        _uic, _incident, assignment = self._make_assignment()
+        other_uic = UICUserFactory.create()
+        client = login_client(other_uic)
+        url = reverse(
+            "incidents:incident-assignment-delete",
+            kwargs={"pk": assignment.pk},
+        )
+
+        response = client.post(url)
+
+        assert response.status_code == 403
+        assert IncidentAssignment.objects.filter(pk=assignment.pk).exists()
+
+    def test_get_is_not_allowed(self):
+        _uic, _incident, assignment = self._make_assignment()
+        superuser = AdminUserFactory.create(is_superuser=True)
+        client = login_client(superuser)
+        url = reverse(
+            "incidents:incident-assignment-delete",
+            kwargs={"pk": assignment.pk},
+        )
+
+        response = client.get(url)
+
+        assert response.status_code == 405
+        assert IncidentAssignment.objects.filter(pk=assignment.pk).exists()

@@ -1,15 +1,26 @@
 """
 Service log helpers for volunteers.
 
-*Operational* rows come from IncidentAssignment + Incident: that is the *team*
-response (several volunteers on one incident).  *Office* rows come from
-VolunteerOfficeDutyMonth (monthly day counts from CSV).  This module merges
-incidents + office monthly rows and computes
-calendar-day totals per year for wage / summary displays.
+Days *served* (wage basis) come from four non-overlapping sources:
 
-Calendar-day counting uses inclusive ranges: one calendar day contributes 1
-day.  Periods that span multiple years are split so each year receives only the
-overlap with that year's Jan 1–Dec 31.
+  * OFFICE    — monthly CSV with nature_of_duty = O
+  * QRT       — monthly CSV with nature_of_duty = Q
+  * BANDOBUST — inclusive calendar days from BandobustDuty start–end
+  * TRAINING  — inclusive calendar days from TrainingInstance start–end
+                (via TrainingAttendance; not entered in the monthly CSV)
+
+OPERATIONAL (incident assignment) rows still appear in the deployment log and
+as an informational ``operational_days`` column, but they do **not** add to
+``total_days``. Incidents show operational experience; they are not days served
+unless a future extraordinary-deployment flag is added (see IncidentAssignment TODO).
+
+When a volunteer is on training, Office/QRT CSV days for that month should be
+reduced manually so the duties do not double-count (operational practice).
+
+Calendar-day counting uses inclusive ranges. Periods that span multiple years
+are split so each year receives only the overlap with that year's Jan 1–Dec 31.
+Monthly CSV credits use ``days_worked`` for the credit year only (not the
+month's inclusive day span).
 """
 
 from __future__ import annotations
@@ -23,6 +34,7 @@ from typing import Any
 from django.utils import timezone
 
 from civil_defence_app.incidents.models import IncidentStatus
+from civil_defence_app.personnel.models import DutyNature
 
 # ─────────────────────────────────────────────────────────────────────────────
 # DATA STRUCTURE FOR ONE ROW IN THE SERVICE LOG TABLE
@@ -34,18 +46,19 @@ class ServiceLogRow:
     """
     One deployment segment shown on the volunteer detail page.
 
-    OPERATIONAL = incident team deployment (this volunteer’s assignment to that
-    incident). OFFICE = individual office duty from monthly CSV aggregates
-    (VolunteerOfficeDutyMonth).
+    deployment_kind values:
+      OPERATIONAL — incident team deployment (informational; not in total)
+      OFFICE      — monthly CSV Office (O)
+      QRT         — monthly CSV QRT (Q)
+      BANDOBUST   — BandobustDuty date range (counts toward total)
+      TRAINING    — TrainingInstance date range via attendance (counts toward total)
 
-    When office_days_credited and office_credit_year are set, the year summary
-    adds that many office days to office_credit_year only (ignores period overlap).
+    When office_days_credited and office_credit_year are set (OFFICE/QRT), the
+    year summary adds that many days to the matching column for that year only.
 
-    period_end is None when still open (ongoing incident or open office stretch).
+    period_end is None when still open (ongoing incident).
 
-    assigned_by_display is the UIC or HQ Admin who authorized the duty: the
-    IncidentAssignment.assigned_by user for operational rows, or the CSV
-    uploader stored on VolunteerOfficeDutyMonth.recorded_by for office rows.
+    assigned_by_display is the UIC or HQ Admin who authorized the duty.
     """
 
     deployment_kind: str
@@ -57,6 +70,8 @@ class ServiceLogRow:
     office_days_credited: int | None = None
     office_credit_year: int | None = None
     assigned_by_display: str | None = None
+    bandobust_pk: int | None = None
+    training_instance_pk: int | None = None
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -117,13 +132,15 @@ def days_overlap_calendar_year(range_start: date, range_end: date, year: int) ->
 
 def build_service_log_rows(volunteer) -> list[ServiceLogRow]:
     """
-    Collect operational (incident) and office-duty rows for *volunteer*.
+    Collect operational, monthly (Office/QRT), Bandobust, and Training rows.
 
-    Expects prefetch_related on incident_assignments__incident and
-    office_duty_months when callers optimize the queryset.
+    Expects prefetch_related on incident_assignments__incident,
+    office_duty_months, bandobust_assignments__bandobust, and
+    training_attendances__training_instance__training when callers optimize.
     """
     rows: list[ServiceLogRow] = []
 
+    # ── Incident assignments (experience log only; not days served) ───────────
     for assignment in volunteer.incident_assignments.all():
         incident = assignment.incident
         start_dt = incident.start_time or assignment.assigned_at
@@ -165,16 +182,27 @@ def build_service_log_rows(volunteer) -> list[ServiceLogRow]:
             ),
         )
 
+    # ── Monthly CSV Office (O) or QRT (Q) ─────────────────────────────────────
     for month_row in volunteer.office_duty_months.all():
         y, m = int(month_row.year), int(month_row.month)
         _w, last_day = calendar.monthrange(y, m)
         month_start = date(y, m, 1)
         month_end = date(y, m, last_day)
-        label = f"Office duty — {date(y, m, 1).strftime('%b %Y')} ({month_row.days_worked} days)"
+        nature = getattr(month_row, "nature_of_duty", DutyNature.OFFICE) or DutyNature.OFFICE
+        if nature == DutyNature.QRT:
+            kind = "QRT"
+            kind_label = "QRT duty"
+        else:
+            kind = "OFFICE"
+            kind_label = "Office duty"
+        label = (
+            f"{kind_label} — {date(y, m, 1).strftime('%b %Y')} "
+            f"({month_row.days_worked} days)"
+        )
         sort_key = timezone.make_aware(datetime(y, m, last_day, 23, 59, 59))
         rows.append(
             ServiceLogRow(
-                deployment_kind="OFFICE",
+                deployment_kind=kind,
                 label=label,
                 period_start=month_start,
                 period_end=month_end,
@@ -183,6 +211,65 @@ def build_service_log_rows(volunteer) -> list[ServiceLogRow]:
                 office_days_credited=month_row.days_worked,
                 office_credit_year=y,
                 assigned_by_display=_user_display_name(month_row.recorded_by),
+            ),
+        )
+
+    # ── Bandobust detailments (count toward days served) ──────────────────────
+    for assignment in volunteer.bandobust_assignments.all():
+        duty = assignment.bandobust
+        start_d = duty.start_date
+        end_d = duty.end_date
+        if start_d is None or end_d is None:
+            continue
+        label = f"{duty.bandobust_number or '—'} — {duty.title}"
+        if duty.location_text:
+            label = f"{label} ({duty.location_text})"
+        # Sort by start of day on start_date so Bandobust sits with other rows.
+        sort_key = timezone.make_aware(
+            datetime(start_d.year, start_d.month, start_d.day, 0, 0, 0),
+        )
+        rows.append(
+            ServiceLogRow(
+                deployment_kind="BANDOBUST",
+                label=label,
+                period_start=start_d,
+                period_end=end_d,
+                incident_pk=None,
+                sort_key=sort_key,
+                assigned_by_display=_user_display_name(assignment.assigned_by),
+                bandobust_pk=duty.pk,
+            ),
+        )
+
+    # ── Training attendance (count toward days served from instance dates) ────
+    # Dates live on TrainingInstance, not on the attendance row. Skip undated
+    # batches so we never invent a day count from missing programme metadata.
+    for attendance in volunteer.training_attendances.all():
+        instance = attendance.training_instance
+        start_d = instance.start_date
+        end_d = instance.end_date
+        if start_d is None or end_d is None:
+            continue
+        programme_name = (
+            instance.training.name if instance.training_id else "Training"
+        )
+        batch_part = f"Batch {instance.batch_no}" if instance.batch_no else "Batch"
+        label = f"{programme_name} — {batch_part}"
+        if instance.location:
+            label = f"{label} ({instance.location})"
+        sort_key = timezone.make_aware(
+            datetime(start_d.year, start_d.month, start_d.day, 0, 0, 0),
+        )
+        rows.append(
+            ServiceLogRow(
+                deployment_kind="TRAINING",
+                label=label,
+                period_start=start_d,
+                period_end=end_d,
+                incident_pk=None,
+                sort_key=sort_key,
+                assigned_by_display=_user_display_name(attendance.enrolled_by),
+                training_instance_pk=instance.pk,
             ),
         )
 
@@ -215,10 +302,8 @@ def build_year_summary(rows: list[ServiceLogRow]) -> list[dict[str, Any]]:
     """
     Produce one summary dict per calendar year that overlaps any deployment.
 
-    operational_days and office_days sum inclusive calendar days allocated to
-    that year (split when a deployment crosses 1 January).  Office rows from
-    monthly CSV use office_days_credited once for office_credit_year instead of
-    range overlap.
+    ``operational_days`` is informational only (incident experience).
+    ``total_days`` = office_days + qrt_days + bandobust_days + training_days.
     """
     if not rows:
         return []
@@ -230,33 +315,53 @@ def build_year_summary(rows: list[ServiceLogRow]) -> list[dict[str, Any]]:
     for year in range(min_year, max_year + 1):
         operational_days = 0
         office_days = 0
+        qrt_days = 0
+        bandobust_days = 0
+        training_days = 0
         for row in rows:
             if row.deployment_kind == "OPERATIONAL":
+                # Informational only — do not add to total_days.
                 end_d = effective_end_date_for_row(row)
                 overlap = days_overlap_calendar_year(row.period_start, end_d, year)
                 if overlap:
                     operational_days += overlap
                 continue
 
-            # OFFICE
-            if (
-                row.office_days_credited is not None
-                and row.office_credit_year is not None
-            ):
-                if row.office_credit_year == year:
-                    office_days += row.office_days_credited
+            if row.deployment_kind in {"OFFICE", "QRT"}:
+                if (
+                    row.office_days_credited is not None
+                    and row.office_credit_year is not None
+                    and row.office_credit_year == year
+                ):
+                    if row.deployment_kind == "QRT":
+                        qrt_days += row.office_days_credited
+                    else:
+                        office_days += row.office_days_credited
                 continue
 
-            end_d = effective_end_date_for_row(row)
-            overlap = days_overlap_calendar_year(row.period_start, end_d, year)
-            if overlap:
-                office_days += overlap
+            if row.deployment_kind == "BANDOBUST":
+                end_d = effective_end_date_for_row(row)
+                overlap = days_overlap_calendar_year(row.period_start, end_d, year)
+                if overlap:
+                    bandobust_days += overlap
+                continue
+
+            if row.deployment_kind == "TRAINING":
+                end_d = effective_end_date_for_row(row)
+                overlap = days_overlap_calendar_year(row.period_start, end_d, year)
+                if overlap:
+                    training_days += overlap
+                continue
+
         result.append(
             {
                 "year": year,
                 "operational_days": operational_days,
                 "office_days": office_days,
-                "total_days": operational_days + office_days,
+                "qrt_days": qrt_days,
+                "bandobust_days": bandobust_days,
+                "training_days": training_days,
+                "total_days": office_days + qrt_days + bandobust_days + training_days,
             },
         )
     return result

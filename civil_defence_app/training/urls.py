@@ -2,9 +2,9 @@
 Training app URL configuration.
 Mounted under "training/" prefix with namespace "training".
 
-Order note: static path segments ("coverage/", "programme/add/", "instances/add/",
-"api/…", "instances/", "unit/…") must appear before "<int:pk>/" so they are not
-captured as integer primary keys.
+Order note: static path segments ("coverage/", "programme/add/", "programme/<pk>/edit/",
+"instances/add/", "api/…", "instances/", "unit/…") must appear before "<int:pk>/" so they
+are not captured as integer primary keys.
 """
 
 from django.urls import path
@@ -20,6 +20,12 @@ urlpatterns = [
         "programme/add/",
         views.TrainingProgrammeCreateView.as_view(),
         name="training-programme-create",
+    ),
+    # Edit must be registered before "<int:pk>/" so "edit" is not treated as a PK.
+    path(
+        "programme/<int:pk>/edit/",
+        views.TrainingProgrammeUpdateView.as_view(),
+        name="training-programme-edit",
     ),
 
     path(
@@ -52,5 +58,17 @@ urlpatterns = [
         "instances/<int:pk>/",
         views.TrainingInstanceDetailView.as_view(),
         name="instance-detail",
+    ),
+    path(
+        "instances/<int:pk>/edit/",
+        views.TrainingInstanceUpdateView.as_view(),
+        name="instance-edit",
+    ),
+    # Photo manage must be after instances/<pk>/ is fine as a longer path;
+    # register before any ambiguous catch-alls if added later.
+    path(
+        "instances/<int:pk>/photos/",
+        views.TrainingInstancePhotoManageView.as_view(),
+        name="instance-photo-manage",
     ),
 ]

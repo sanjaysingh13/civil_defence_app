@@ -52,7 +52,9 @@
             {% for t in trainings %}
             <tr>
               <td class="text-center text-muted">{{ forloop.counter }}</td>
-              <td class="fw-semibold">{{ t.name }}</td>
+              <td class="fw-semibold">
+                <a href="{% url 'training:training-detail' t.pk %}">{{ t.name }}</a>
+              </td>
               <td class="text-center">
                 <span class="badge bg-info text-dark">{{ t.get_training_type_display }}</span>
               </td>

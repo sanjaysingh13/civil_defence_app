@@ -211,7 +211,7 @@
           </div>
           <div class="card-body">
             <p class="text-muted mb-3">
-              <strong>Office duty</strong> is recorded per volunteer per calendar month (days in office) through a hub under Personnel: download template, upload CSV, and (for admins) track submissions and nudge UICs.
+              <strong>Office duty</strong> is recorded per volunteer per calendar month (days in office) through a hub under Personnel: download template, upload CSV.
               <strong>Training</strong> tracks programmes and attendance coverage.
               <strong>Personnel detail management</strong> includes roster changes (de-roster / reinstate) from a volunteer’s page, plus unit and profile upkeep.
             </p>
@@ -226,13 +226,13 @@
             </h3>
             <ul class="mb-3">
               <li>
-                Start at the hub: <a href="{% url 'personnel:office-duty-monthly' %}">Personnel → Office duty (CSV)</a> (<code>/personnel/office-duty/</code>) — <strong>Admin</strong> or <strong>Unit In-Charge</strong> with an assigned unit (also linked from the Personnel menu).
+                Start at the hub: <a href="{% url 'personnel:office-duty-monthly' %}">Personnel → Regular duty (CSV)</a> (<code>/personnel/office-duty/</code>) — <strong>Admin</strong> or <strong>Unit In-Charge</strong> with an assigned unit (also linked from the Personnel menu).
               </li>
               <li>
                 <strong>Download template:</strong> pick unit (admins), year, and month; the blank CSV lists active volunteers for that unit/month.
               </li>
               <li>
-                <strong>Upload:</strong> enter <strong>days worked in office</strong> in the template, then post the filled file from the same hub to record that month.
+                <strong>Upload:</strong> enter <strong>days worked in office or QRT duty</strong> in the template, indicate the type of duty in the "Duty Type" column (O/Q for office/QRT), then post the filled file from the same hub to record that month. <strong>Note: the system will automatically calculate the total days worked in office or QRT duty based on the "Duty Type" column. If a CDV was deployed in any Incident, it will not be counted separately, as it is assumed that only QRT personnel are used for Incident Response. However, all types of CDVs, including Office / QRT / Not deployed on regular basis, can be sent for Training. Training is also treated as "Duty performed" and wages are paid accordingly. If a CDV is deployed for Training, he cannot simultaneously be on Office/QRT duty. That number of days should be reduced in the Regular duty CSV.</strong>
               </li>
               <li>
                 <strong>Admin — submission status:</strong> <a href="{% url 'personnel:office-duty-status' %}">Office duty status</a> shows which units have submitted for the selected month.
@@ -260,6 +260,15 @@
               </li>
               <li>
                 <a href="{% url 'training:instance-list' %}">Batches / Instances</a> — scheduled runs and attendance.
+              </li>
+              <li>
+                <strong>Days served:</strong> when a volunteer is enrolled on a training batch,
+                inclusive calendar days from the instance <strong>start date</strong> through
+                <strong>end date</strong> count as <strong>Training days</strong> on their
+                service log (alongside Office, QRT, and Bandobust). Training days are
+                <em>not</em> entered in the monthly CSV — they come from the batch record.
+                Reduce that month&apos;s Office/QRT CSV days so the volunteer is not paid twice
+                for the same calendar days.
               </li>
               {% if request.user.is_authenticated and request.user.is_unit_in_charge and request.user.unit %}
                 <li>

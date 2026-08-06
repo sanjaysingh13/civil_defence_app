@@ -276,6 +276,9 @@ side-by-side on wider screens.
                       <th scope="col">Year</th>
                       <th scope="col" class="text-end">Operational (incident)</th>
                       <th scope="col" class="text-end">Office duty</th>
+                      <th scope="col" class="text-end">QRT duty</th>
+                      <th scope="col" class="text-end">Bandobust duties</th>
+                      <th scope="col" class="text-end">Training days</th>
                       <th scope="col" class="text-end">Total (days)</th>
                     </tr>
                   </thead>
@@ -285,14 +288,21 @@ side-by-side on wider screens.
                         <td>{{ row.year }}</td>
                         <td class="text-end">{{ row.operational_days }}</td>
                         <td class="text-end">{{ row.office_days }}</td>
+                        <td class="text-end">{{ row.qrt_days }}</td>
+                        <td class="text-end">{{ row.bandobust_days }}</td>
+                        <td class="text-end">{{ row.training_days }}</td>
                         <td class="text-end fw-semibold">{{ row.total_days }}</td>
                       </tr>
                     {% endfor %}
                   </tbody>
                 </table>
               </div>
+              <p class="text-muted small mb-4">
+                Total = Office + QRT + Bandobust + Training. Operational (incident)
+                days are shown for experience only and are not included in Total.
+              </p>
             {% else %}
-              <p class="text-muted small mb-4">No operational or office deployments recorded yet.</p>
+              <p class="text-muted small mb-4">No deployments recorded yet.</p>
             {% endif %}
             <h6 class="text-secondary small text-uppercase mb-2">Deployment log</h6>
             {% if service_log_rows %}
@@ -313,6 +323,12 @@ side-by-side on wider screens.
                         <td>
                           {% if row.deployment_kind == "OPERATIONAL" %}
                             <span class="badge bg-danger">Incident</span>
+                          {% elif row.deployment_kind == "QRT" %}
+                            <span class="badge bg-success">QRT</span>
+                          {% elif row.deployment_kind == "BANDOBUST" %}
+                            <span class="badge bg-warning text-dark">Bandobust</span>
+                          {% elif row.deployment_kind == "TRAINING" %}
+                            <span class="badge bg-info text-dark">Training</span>
                           {% else %}
                             <span class="badge bg-primary">Office</span>
                           {% endif %}
@@ -320,6 +336,10 @@ side-by-side on wider screens.
                         <td>
                           {% if row.incident_pk %}
                             <a href="{% url 'incidents:incident-detail' row.incident_pk %}">{{ row.label }}</a>
+                          {% elif row.bandobust_pk %}
+                            <a href="{% url 'bandobust:bandobust-detail' row.bandobust_pk %}">{{ row.label }}</a>
+                          {% elif row.training_instance_pk %}
+                            <a href="{% url 'training:instance-detail' row.training_instance_pk %}">{{ row.label }}</a>
                           {% else %}
                             {{ row.label }}
                           {% endif %}
@@ -351,10 +371,18 @@ side-by-side on wider screens.
             {% if can_deroster_volunteer %}
               <hr class="my-4" />
               <p class="small text-muted mb-0">
-                New office duty is recorded per calendar month via
-                <a href="{% url 'personnel:office-duty-monthly' %}">Office duty (CSV)</a>
-                for this volunteer&apos;s unit. The Unit In-Charge or Admin who
-                uploads the CSV is stored as the assigner for wage accountability.
+                Days served come from
+                <a href="{% url 'personnel:office-duty-monthly' %}">Monthly duty (CSV)</a>
+                (Nature of Duty <code>O</code> = Office, <code>Q</code> = QRT),
+                <a href="{% url 'bandobust:bandobust-list' %}">Bandobust</a>
+                detailment, and
+                <a href="{% url 'training:instance-list' %}">Training</a>
+                batch attendance (instance start–end dates). Incident deployments
+                remain in the log for operational experience but do not count toward
+                days served. If a volunteer is on training, reduce that month&apos;s
+                Office/QRT CSV days so duties do not double-count. The Unit In-Charge
+                or Admin who uploads the CSV / creates Bandobust / enrols training is
+                stored as the assigner for wage accountability.
               </p>
             {% endif %}
           </div>

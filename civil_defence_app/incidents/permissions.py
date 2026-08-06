@@ -8,8 +8,8 @@ Every public helper returns a boolean and performs no database writes.
 from civil_defence_app.users.models import UserRole
 
 from .models import Incident
+from .models import IncidentAssignment
 from .models import IncidentLog
-from .models import IncidentStatus
 
 
 # Role checks deliberately use the application's ``role`` field. Django's
@@ -53,17 +53,14 @@ def can_view_incident(user, incident: Incident) -> bool:
     return bool(getattr(user, "is_authenticated", False) and incident is not None)
 
 
-# Closed incidents are historical records for Unit In-Charge users. Admins
-# remain able to correct or remove them, while Volunteers and other roles are
-# read-only regardless of unit.
+# Owning Unit In-Charge may mutate their unit's incidents whether open or
+# closed — same operational tools as Admin, but scoped to their unit only.
+# Volunteers and other roles remain read-only.
 def can_change_incident(user, incident: Incident) -> bool:
     """Return whether the user may edit, report on, or attach media to an incident."""
     if is_incident_admin(user):
         return True
-    return bool(
-        incident.status != IncidentStatus.CLOSED
-        and is_unit_in_charge_for(user, incident),
-    )
+    return is_unit_in_charge_for(user, incident)
 
 
 def can_delete_incident(user, incident: Incident) -> bool:
@@ -92,3 +89,29 @@ def can_change_incident_log(user, entry: IncidentLog) -> bool:
 def can_delete_incident_log(user, entry: IncidentLog) -> bool:
     """Return whether the user may delete a diary entry."""
     return can_delete_incident(user, entry.incident)
+
+
+# Per-row volunteer removal on the detail page. Application ADMIN may remove
+# any assignment; the owning Unit In-Charge may remove assignments on their
+# own unit's incidents. Django superuser retains the same power as a safety net.
+def can_delete_incident_assignment(user, assignment: IncidentAssignment) -> bool:
+    """Return whether the user may remove one volunteer assignment from an incident."""
+    if not getattr(user, "is_authenticated", False) or assignment is None:
+        return False
+    if is_incident_admin(user) or getattr(user, "is_superuser", False):
+        return True
+    return is_unit_in_charge_for(user, assignment.incident)
+
+
+def can_manage_incident_assignments(user, incident: Incident) -> bool:
+    """
+    Return whether the detail page should show per-row assignment Delete controls.
+
+    Mirrors :func:`can_delete_incident_assignment` without needing a concrete
+    assignment row (used when building template context).
+    """
+    if not getattr(user, "is_authenticated", False) or incident is None:
+        return False
+    if is_incident_admin(user) or getattr(user, "is_superuser", False):
+        return True
+    return is_unit_in_charge_for(user, incident)

@@ -21,8 +21,8 @@
     <div>
       <h2 class="mb-0 fw-bold">New Training Batch</h2>
       <small class="text-muted">
-        {% if is_admin %}Select programme, unit, dates, and enrol volunteers (any district).{% else %}
-        Batch is recorded for <strong>{{ request.user.unit.name }}</strong>; volunteers are limited to your unit.
+        {% if is_admin %}Select programme, unit, dates, and enrol volunteers (any unit statewide).{% else %}
+        Batch is recorded for <strong>{{ request.user.unit.name }}</strong>; volunteers are limited to your unit and its subunits.
         {% endif %}
       </small>
     </div>
@@ -126,7 +126,7 @@
             return;
         }
         var $ = jQuery;
-        var searchUrl = "{% url 'training:volunteer-search' %}";
+        var searchUrl = "{% url 'personnel:volunteer-search' %}";
         var $select = $("#id_volunteers");
         var $input = $("#id_volunteers_autocomplete");
         var $chips = $("#id_volunteers_chips");

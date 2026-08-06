@@ -85,4 +85,11 @@ urlpatterns = [
         views.IncidentLogDeleteView.as_view(),
         name="incident-log-delete",
     ),
+    # Superuser-only: remove one dispatched volunteer via inline POST from detail.
+    # Defined outside "<int:pk>/" so assignment pks never collide with incident pks.
+    path(
+        "assignments/<int:pk>/delete/",
+        views.IncidentAssignmentDeleteView.as_view(),
+        name="incident-assignment-delete",
+    ),
 ]

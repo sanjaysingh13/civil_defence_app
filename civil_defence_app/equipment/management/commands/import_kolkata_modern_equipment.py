@@ -27,6 +27,7 @@ from civil_defence_app.equipment.management.commands.seed_equipment import (
     safe_int,
 )
 from civil_defence_app.equipment.models import Equipment, EquipmentStatus, EquipmentType
+from civil_defence_app.equipment.models import first_maintenance_due_date
 from civil_defence_app.fleet.models import Vehicle, VehicleStatus, VehicleType
 from civil_defence_app.personnel.models import Unit
 
@@ -222,6 +223,12 @@ class Command(BaseCommand):
                 is_functional = sl > non_functional_count
                 status = EquipmentStatus.FUNCTIONAL if is_functional else EquipmentStatus.REPAIR
                 unique_id = f"{unit_prefix}-{equip_code}-{sl:03d}"
+                # First due before any real log: baseline 1 July 2026 + periodicity.
+                # Only applied on create so re-imports do not overwrite later logs'
+                # computed next_due_date.
+                first_due = first_maintenance_due_date(
+                    equip_type.scheduled_maintenance_periodicity,
+                )
 
                 try:
                     _, was_created = Equipment.objects.update_or_create(
@@ -235,6 +242,18 @@ class Command(BaseCommand):
                             "status": status,
                             "is_functional": is_functional,
                             "notes": notes,
+                        },
+                        create_defaults={
+                            "unit": unit,
+                            "name": canonical_name,
+                            "equipment_type": equip_type,
+                            "category": category,
+                            "quantity": 1,
+                            "status": status,
+                            "is_functional": is_functional,
+                            "notes": notes,
+                            "next_due_date": first_due,
+                            "last_check_date": None,
                         },
                     )
                     if was_created:

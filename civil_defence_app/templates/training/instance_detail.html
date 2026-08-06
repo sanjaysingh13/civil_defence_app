@@ -1,6 +1,39 @@
 {% extends "base.html" %}
 {% block title %}{{ traininginstance.training.name }} — Batch — Civil Defence{% endblock title %}
 
+{% block css %}
+{{ block.super }}
+<style>
+  /* Mirror incident media carousel: dark frame, contained image, slim controls. */
+  .training-photo-carousel .training-photo-frame {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 280px;
+    max-height: 70vh;
+    background: #111;
+  }
+
+  .training-photo-carousel .training-photo-slide {
+    display: block;
+    width: 100%;
+    max-height: 70vh;
+    object-fit: contain;
+    margin: 0 auto;
+    background: #111;
+  }
+
+  .training-photo-carousel .carousel-control-prev,
+  .training-photo-carousel .carousel-control-next {
+    width: 8%;
+  }
+
+  .training-photo-carousel .carousel-indicators {
+    margin-bottom: 0.5rem;
+  }
+</style>
+{% endblock css %}
+
 {% block content %}
 <div class="container-fluid py-4">
 
@@ -12,13 +45,23 @@
         {% if traininginstance.start_date %}&mdash; {{ traininginstance.start_date|date:"d M Y" }}{% endif %}
       </small>
     </div>
-    <nav aria-label="breadcrumb">
-      <ol class="breadcrumb mb-0">
-        <li class="breadcrumb-item"><a href="{% url 'home' %}">Home</a></li>
-        <li class="breadcrumb-item"><a href="{% url 'training:instance-list' %}">Batches</a></li>
-        <li class="breadcrumb-item active">Batch Detail</li>
-      </ol>
-    </nav>
+    <div class="d-flex flex-wrap gap-2 align-items-start">
+      {% if can_edit_instance %}
+        <a href="{% url 'training:instance-edit' traininginstance.pk %}"
+           class="btn btn-sm btn-primary">Edit batch</a>
+      {% endif %}
+      {% if can_manage_photos %}
+        <a href="{% url 'training:instance-photo-manage' traininginstance.pk %}"
+           class="btn btn-sm btn-outline-primary">Manage photographs</a>
+      {% endif %}
+      <nav aria-label="breadcrumb">
+        <ol class="breadcrumb mb-0">
+          <li class="breadcrumb-item"><a href="{% url 'home' %}">Home</a></li>
+          <li class="breadcrumb-item"><a href="{% url 'training:instance-list' %}">Batches</a></li>
+          <li class="breadcrumb-item active">Batch Detail</li>
+        </ol>
+      </nav>
+    </div>
   </div>
 
   <div class="row g-3">
@@ -29,7 +72,11 @@
         <div class="card-body small">
           <dl class="row mb-0">
             <dt class="col-5 text-muted">Programme</dt>
-            <dd class="col-7 fw-semibold">{{ traininginstance.training.name }}</dd>
+            <dd class="col-7 fw-semibold">
+              <a href="{% url 'training:training-detail' traininginstance.training.pk %}">
+                {{ traininginstance.training.name }}
+              </a>
+            </dd>
 
             <dt class="col-5 text-muted">Batch No.</dt>
             <dd class="col-7">{{ traininginstance.batch_no|default:"—" }}</dd>
@@ -70,21 +117,101 @@
                 <tr>
                   <th>#</th>
                   <th>Volunteer</th>
-                  <th>Certificate No.</th>
+                  <th>Enrolled by</th>
                 </tr>
               </thead>
               <tbody>
                 {% for att in traininginstance.attendances.all %}
                 <tr>
                   <td class="text-muted">{{ forloop.counter }}</td>
-                  <td>{{ att.volunteer.name }}</td>
-                  <td>{{ att.certificate_no|default:"—" }}</td>
+                  {# Name links to the volunteer detail page. #}
+                  <td>
+                    <a href="{% url 'personnel:volunteer-detail' att.volunteer.pk %}">{{ att.volunteer.name }}</a>
+                  </td>
+                  <td>
+                    {% if att.enrolled_by %}
+                      {{ att.enrolled_by.name|default:att.enrolled_by.username }}
+                    {% else %}
+                      —
+                    {% endif %}
+                  </td>
                 </tr>
                 {% endfor %}
               </tbody>
             </table>
           </div>
         </div>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if photo_list %}
+    <div class="col-12">
+      <div class="card shadow-sm">
+        <div class="card-header fw-semibold d-flex justify-content-between align-items-center">
+          <span>Photographs</span>
+          <span class="badge bg-secondary">{{ photo_list|length }}</span>
+        </div>
+        <div class="card-body">
+          <div id="trainingPhotoCarousel"
+               class="carousel slide training-photo-carousel"
+               data-bs-interval="false">
+            {% if photo_list|length > 1 %}
+              <div class="carousel-indicators">
+                {% for photo in photo_list %}
+                  <button type="button"
+                          data-bs-target="#trainingPhotoCarousel"
+                          data-bs-slide-to="{{ forloop.counter0 }}"
+                          {% if forloop.first %}class="active" aria-current="true"{% endif %}
+                          aria-label="Slide {{ forloop.counter }} of {{ photo_list|length }}"></button>
+                {% endfor %}
+              </div>
+            {% endif %}
+            <div class="carousel-inner rounded border bg-dark">
+              {% for photo in photo_list %}
+                <div class="carousel-item {% if forloop.first %}active{% endif %}">
+                  <div class="training-photo-frame">
+                    <img src="{{ photo.image.url }}"
+                         class="training-photo-slide"
+                         alt="{{ photo.caption|default:'Training photograph' }}" />
+                  </div>
+                  {% if photo.caption %}
+                    <p class="text-center text-muted small mt-2 mb-0 px-2">{{ photo.caption }}</p>
+                  {% endif %}
+                </div>
+              {% endfor %}
+            </div>
+            {% if photo_list|length > 1 %}
+              <button class="carousel-control-prev"
+                      type="button"
+                      data-bs-target="#trainingPhotoCarousel"
+                      data-bs-slide="prev">
+                <span class="carousel-control-prev-icon" aria-hidden="true"></span>
+                <span class="visually-hidden">Previous</span>
+              </button>
+              <button class="carousel-control-next"
+                      type="button"
+                      data-bs-target="#trainingPhotoCarousel"
+                      data-bs-slide="next">
+                <span class="carousel-control-next-icon" aria-hidden="true"></span>
+                <span class="visually-hidden">Next</span>
+              </button>
+            {% endif %}
+          </div>
+          {% if photo_list|length > 1 %}
+            <p class="text-center text-muted small mt-2 mb-0">
+              Use arrows or dots to browse photographs from this training batch.
+            </p>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    {% elif can_manage_photos %}
+    <div class="col-12">
+      <div class="alert alert-light border small mb-0">
+        No photographs yet.
+        <a href="{% url 'training:instance-photo-manage' traininginstance.pk %}">Upload photographs</a>
+        for this batch.
       </div>
     </div>
     {% endif %}

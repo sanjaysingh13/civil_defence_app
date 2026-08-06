@@ -123,6 +123,41 @@ class EquipmentTypeAdmin(admin.ModelAdmin):
         ),
     )
 
+    def save_model(self, request, obj, form, change):
+        """
+        Persist the EquipmentType, then if periodicity changed, rewrite
+        ``next_due_date`` on every linked Equipment row.
+
+        Overdue pages read Equipment.next_due_date (a stored date), not the
+        type periodicity live. Without this recalculation, editing periodicity
+        in Admin leaves stale due dates until the next maintenance log.
+        """
+        old_periodicity = None
+        if change and obj.pk:
+            old_periodicity = (
+                EquipmentType.objects.filter(pk=obj.pk)
+                .values_list("scheduled_maintenance_periodicity", flat=True)
+                .first()
+            )
+
+        super().save_model(request, obj, form, change)
+
+        if old_periodicity is not None and old_periodicity != obj.scheduled_maintenance_periodicity:
+            from civil_defence_app.equipment.default_maintenance import (
+                recalculate_next_due_dates_for_type,
+            )
+
+            stats = recalculate_next_due_dates_for_type(obj)
+            self.message_user(
+                request,
+                (
+                    f"Periodicity changed from {old_periodicity} to "
+                    f"{obj.scheduled_maintenance_periodicity} month(s). "
+                    f"Recalculated next due date on {stats['updated']} equipment "
+                    f"item(s) ({stats['skipped_unchanged']} already correct)."
+                ),
+            )
+
     @admin.display(description="# Physical Units")
     def instance_count(self, obj):
         """

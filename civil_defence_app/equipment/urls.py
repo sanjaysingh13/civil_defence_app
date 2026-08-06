@@ -9,7 +9,7 @@ URL map:
   /equipment/<pk>/log/add/               → EquipmentMaintenanceLogCreateView (UIC-only)
   /equipment/unit/<unit_pk>/inventory/   → EquipmentInventoryByUnitView (unit-wise grouped inventory)
   /equipment/unit/<unit_pk>/logs/        → EquipmentMaintenanceByUnitView (unit-wise maintenance logs)
-  /equipment/overdue/                    → EquipmentOverdueView (delayed/never-inspected items)
+  /equipment/overdue/                    → EquipmentOverdueView (next_due_date in the past)
 """
 
 from django.urls import path

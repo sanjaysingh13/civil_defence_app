@@ -28,6 +28,13 @@ urlpatterns = [
     # ── Volunteers ────────────────────────────────────────────────────────────
     # GET /personnel/volunteers/       → paginated list with search/filter
     path("volunteers/", views.VolunteerListView.as_view(), name="volunteer-list"),
+    # GET /personnel/api/volunteers/search/ → shared autocomplete JSON
+    # Must stay before volunteers/<pk>/ so "api" is never treated as a PK.
+    path(
+        "api/volunteers/search/",
+        views.VolunteerSearchView.as_view(),
+        name="volunteer-search",
+    ),
     # GET /personnel/volunteers/<pk>/  → detail of one volunteer
     path(
         "volunteers/<int:pk>/",
