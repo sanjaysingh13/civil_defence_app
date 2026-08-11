@@ -15,6 +15,9 @@ from civil_defence_app.fleet.models import VehicleType
 from civil_defence_app.incidents.models import Incident
 from civil_defence_app.incidents.models import IncidentStatus
 from civil_defence_app.incidents.models import IncidentType
+from civil_defence_app.incidents.models import Showcase
+from civil_defence_app.incidents.models import ShowcaseSpecialMention
+from civil_defence_app.personnel.models import Soi
 from civil_defence_app.personnel.models import Unit
 from civil_defence_app.personnel.models import Volunteer
 from civil_defence_app.users.models import User
@@ -54,6 +57,22 @@ class VolunteerFactory(DjangoModelFactory[Volunteer]):
 
     class Meta:
         model = Volunteer
+
+
+class SoiFactory(DjangoModelFactory[Soi]):
+    """
+    Creates an active SOI (Staff-officer Cum Instructor) posted to a Unit.
+
+    Optional ``user`` is left unset by default so roster-only SOIs are the
+    common test fixture; tests that need a login link pass user= explicitly.
+    """
+
+    unit = SubFactory(UnitFactory)
+    name = factory.Faker("name")
+    is_active = True
+
+    class Meta:
+        model = Soi
 
 
 class EquipmentFactory(DjangoModelFactory[Equipment]):
@@ -169,3 +188,41 @@ class UICUserFactory(DjangoModelFactory[User]):
         model = User
         django_get_or_create = ["username"]
         skip_postgeneration_save = True
+
+
+class ShowcaseFactory(DjangoModelFactory[Showcase]):
+    """
+    Creates a published Showcase linked to an Incident.
+
+    ``published_at`` is left unset so Showcase.save() stamps timezone.now()
+    when is_published=True — matching production admin behaviour. Tests that
+    need a fixed chronology pass published_at= explicitly.
+    """
+
+    incident = SubFactory(IncidentFactory)
+    # Blank title exercises the model save() fallback to Incident.title.
+    title = ""
+    description = factory.Faker("paragraph", nb_sentences=3)
+    is_published = True
+
+    class Meta:
+        model = Showcase
+
+
+class ShowcaseSpecialMentionFactory(DjangoModelFactory[ShowcaseSpecialMention]):
+    """
+    Creates a Volunteer special mention on a Showcase.
+
+    Default links a Volunteer (not SOI). Tests that need an SOI mention should
+    pass volunteer=None and soi=SoiFactory.create(...).
+    """
+
+    showcase = SubFactory(ShowcaseFactory)
+    volunteer = SubFactory(VolunteerFactory)
+    soi = None
+    rank = "Volunteer"
+    commendation = factory.Faker("sentence", nb_words=8)
+    sort_order = 0
+
+    class Meta:
+        model = ShowcaseSpecialMention

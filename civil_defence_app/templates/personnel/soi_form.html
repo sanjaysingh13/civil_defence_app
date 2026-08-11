@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+
+{% block title %}{% if is_create %}Add SOI{% else %}Edit {{ soi.name }}{% endif %} — Civil Defence{% endblock title %}
+
+{% block content %}
+{#
+  Shared create/update form for SOI roster rows.
+  enctype=multipart is required so avatar ImageField uploads reach Django.
+#}
+<div class="container py-4" style="max-width:720px;">
+
+  <div class="d-flex align-items-center justify-content-between mb-3">
+    <h2 class="mb-0 fw-bold">{% if is_create %}Add SOI{% else %}Edit SOI{% endif %}</h2>
+    <a href="{% if is_create %}{% url 'personnel:soi-list' %}{% else %}{% url 'personnel:soi-detail' soi.pk %}{% endif %}"
+       class="btn btn-sm btn-outline-secondary">Cancel</a>
+  </div>
+
+  <div class="card shadow-sm">
+    <div class="card-body">
+      <form method="post" enctype="multipart/form-data" novalidate>
+        {% csrf_token %}
+
+        {% if form.non_field_errors %}
+          <div class="alert alert-danger">{{ form.non_field_errors }}</div>
+        {% endif %}
+
+        <div class="row g-3">
+          <div class="col-12">
+            <label class="form-label fw-semibold" for="{{ form.unit.id_for_label }}">Unit</label>
+            {{ form.unit }}
+            {% if form.unit.errors %}<div class="text-danger small">{{ form.unit.errors }}</div>{% endif %}
+          </div>
+          <div class="col-md-8">
+            <label class="form-label fw-semibold" for="{{ form.name.id_for_label }}">Full name</label>
+            {{ form.name }}
+            {% if form.name.errors %}<div class="text-danger small">{{ form.name.errors }}</div>{% endif %}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label fw-semibold" for="{{ form.gender.id_for_label }}">Gender</label>
+            {{ form.gender }}
+            {% if form.gender.errors %}<div class="text-danger small">{{ form.gender.errors }}</div>{% endif %}
+          </div>
+          <div class="col-md-6">
+            <label class="form-label fw-semibold" for="{{ form.dob.id_for_label }}">Date of birth</label>
+            {{ form.dob }}
+            {% if form.dob.errors %}<div class="text-danger small">{{ form.dob.errors }}</div>{% endif %}
+          </div>
+          <div class="col-md-6">
+            <label class="form-label fw-semibold" for="{{ form.blood_group.id_for_label }}">Blood group</label>
+            {{ form.blood_group }}
+            {% if form.blood_group.errors %}<div class="text-danger small">{{ form.blood_group.errors }}</div>{% endif %}
+          </div>
+          <div class="col-12">
+            <label class="form-label fw-semibold" for="{{ form.address.id_for_label }}">Address</label>
+            {{ form.address }}
+            {% if form.address.errors %}<div class="text-danger small">{{ form.address.errors }}</div>{% endif %}
+          </div>
+          <div class="col-md-6">
+            <label class="form-label fw-semibold" for="{{ form.aadhar_no.id_for_label }}">Aadhaar (12 digits)</label>
+            {{ form.aadhar_no }}
+            {% if form.aadhar_no.errors %}<div class="text-danger small">{{ form.aadhar_no.errors }}</div>{% endif %}
+          </div>
+          <div class="col-md-6">
+            <label class="form-label fw-semibold" for="{{ form.hrms_number.id_for_label }}">HRMS number</label>
+            {{ form.hrms_number }}
+            {% if form.hrms_number.errors %}<div class="text-danger small">{{ form.hrms_number.errors }}</div>{% endif %}
+          </div>
+          <div class="col-md-6">
+            <label class="form-label fw-semibold" for="{{ form.avatar.id_for_label }}">Avatar</label>
+            {{ form.avatar }}
+            {% if form.avatar.errors %}<div class="text-danger small">{{ form.avatar.errors }}</div>{% endif %}
+          </div>
+          <div class="col-md-6">
+            <label class="form-label fw-semibold" for="{{ form.user.id_for_label }}">Linked user (optional)</label>
+            {{ form.user }}
+            <div class="form-text">Must be Admin or Unit In-Charge.</div>
+            {% if form.user.errors %}<div class="text-danger small">{{ form.user.errors }}</div>{% endif %}
+          </div>
+          <div class="col-12">
+            <div class="form-check">
+              {{ form.is_active }}
+              <label class="form-check-label" for="{{ form.is_active.id_for_label }}">Active</label>
+            </div>
+            {% if form.is_active.errors %}<div class="text-danger small">{{ form.is_active.errors }}</div>{% endif %}
+          </div>
+        </div>
+
+        <div class="mt-4 d-flex gap-2">
+          <button type="submit" class="btn btn-primary">
+            {% if is_create %}Create SOI{% else %}Save changes{% endif %}
+          </button>
+          <a href="{% if is_create %}{% url 'personnel:soi-list' %}{% else %}{% url 'personnel:soi-detail' soi.pk %}{% endif %}"
+             class="btn btn-outline-secondary">Cancel</a>
+        </div>
+      </form>
+    </div>
+  </div>
+
+</div>
+{% endblock content %}

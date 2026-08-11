@@ -57,8 +57,10 @@ class MultipleFileInput(forms.FileInput):
 # circular-import issues caused by importing at module level from another app.
 from civil_defence_app.equipment.models import Equipment
 from civil_defence_app.fleet.models import Vehicle
+from civil_defence_app.personnel.models import Soi
 from civil_defence_app.personnel.models import Unit
 from civil_defence_app.personnel.models import Volunteer
+from civil_defence_app.personnel.volunteer_scope import volunteer_name_order
 
 from .models import Incident
 from .models import IncidentAssignmentRole
@@ -129,14 +131,16 @@ class IncidentDispatchForm(forms.ModelForm):
         required=False,
         label=_("Equipment to Deploy (optional)"),
         help_text=_(
-            "Select functional equipment. Admins may pick any unit statewide; "
+            "Type to search. Admins may pick any unit statewide; "
             "Unit In-Charge sees their unit and subunits."
         ),
         widget=forms.SelectMultiple(
             attrs={
-                "class": "form-select",
-                "size": "6",
+                # Options are added by AJAX autocomplete chips — never dump the
+                # full statewide pool into the HTML page.
+                "class": "d-none",
                 "id": "id_equipment_items",
+                "aria-hidden": "true",
             }
         ),
     )
@@ -147,14 +151,14 @@ class IncidentDispatchForm(forms.ModelForm):
         required=False,
         label=_("Vehicles to Dispatch (optional)"),
         help_text=_(
-            "Select available vehicles. Admins may pick any unit statewide; "
+            "Type to search. Admins may pick any unit statewide; "
             "Unit In-Charge sees their unit and subunits."
         ),
         widget=forms.SelectMultiple(
             attrs={
-                "class": "form-select",
-                "size": "5",
+                "class": "d-none",
                 "id": "id_vehicles",
+                "aria-hidden": "true",
             }
         ),
     )
@@ -292,7 +296,7 @@ class IncidentDispatchForm(forms.ModelForm):
             return (
                 Volunteer.objects.filter(is_active=True)
                 .select_related("unit")
-                .order_by("unit__name", "name")
+                .order_by(*volunteer_name_order())
             )
         if self._unit is None:
             return Volunteer.objects.none()
@@ -302,7 +306,7 @@ class IncidentDispatchForm(forms.ModelForm):
                 is_active=True,
             )
             .select_related("unit")
-            .order_by("unit__name", "name")
+            .order_by(*volunteer_name_order())
         )
 
     def _volunteer_label(self, vol: Volunteer) -> str:
@@ -324,6 +328,102 @@ class IncidentDispatchForm(forms.ModelForm):
         """
         return self._volunteer_pool_queryset()
 
+    def _soi_pool_queryset(self):
+        """
+        Active SOIs allowed for this form (no edit-time exclusions).
+
+        Same Admin statewide / UIC managed-tree rule as volunteers.
+        """
+        if self._statewide_resources:
+            return (
+                Soi.objects.filter(is_active=True)
+                .select_related("unit")
+                .order_by("unit__name", "name")
+            )
+        if self._unit is None:
+            return Soi.objects.none()
+        return (
+            Soi.objects.filter(
+                unit_id__in=self._managed_unit_ids,
+                is_active=True,
+            )
+            .select_related("unit")
+            .order_by("unit__name", "name")
+        )
+
+    def _soi_label(self, soi: Soi) -> str:
+        """Display label for SOI chips / failed-POST rebuild."""
+        from civil_defence_app.personnel.soi_scope import soi_autocomplete_label
+
+        show_unit = self._statewide_resources or len(self._managed_unit_ids) > 1
+        return soi_autocomplete_label(soi, show_unit=show_unit)
+
+    def sois_for_dispatch(self):
+        """Active SOIs available for dispatch (empty-state checks / tests)."""
+        return self._soi_pool_queryset()
+
+    def posted_soi_dispatch_rows(self) -> list[dict[str, str]]:
+        """
+        After a failed POST, rebuild SOI assignment rows so picks are not lost.
+
+        Each dict: value=PK, label=display name. No role field (unlike volunteers).
+        """
+        if not self.is_bound:
+            return []
+        ids = _multi_value_list(self.data, "assignment_soi")
+        rows: list[dict[str, str]] = []
+        for pk_str in ids:
+            if not pk_str:
+                continue
+            display_name = str(pk_str)
+            try:
+                pk_int = int(pk_str)
+            except (TypeError, ValueError):
+                rows.append({"value": str(pk_str), "label": display_name})
+                continue
+            soi = Soi.objects.filter(pk=pk_int).select_related("unit").first()
+            if soi is not None:
+                display_name = self._soi_label(soi)
+            rows.append({"value": str(pk_int), "label": display_name})
+        return rows
+
+    def _clean_dispatch_soi_assignments(self, cleaned_data: dict) -> dict:
+        """
+        Parse optional ``assignment_soi`` POST list into ``dispatch_soi_assignments``.
+
+        Empty list is always allowed (SOIs are optional). PKs are re-checked
+        against the Admin/UIC pool. Subclasses can override exclusions.
+        """
+        raw_ids = _multi_value_list(self.data, "assignment_soi")
+        if not raw_ids:
+            cleaned_data["dispatch_soi_assignments"] = []
+            return cleaned_data
+
+        if len(raw_ids) != len(set(raw_ids)):
+            raise ValidationError(_("The same SOI cannot be added twice."))
+
+        parsed_ids: list[int] = []
+        for pk_str in raw_ids:
+            try:
+                parsed_ids.append(int(pk_str))
+            except (TypeError, ValueError) as exc:
+                raise ValidationError(_("Invalid SOI selection.")) from exc
+
+        allowed_sois = {
+            s.pk: s for s in self._soi_pool_queryset().filter(pk__in=parsed_ids)
+        }
+        sois: list[Soi] = []
+        for pk in parsed_ids:
+            soi = allowed_sois.get(pk)
+            if soi is None:
+                raise ValidationError(
+                    _("Unknown or inactive SOI selected for this unit."),
+                )
+            sois.append(soi)
+
+        cleaned_data["dispatch_soi_assignments"] = sois
+        return cleaned_data
+
     def volunteers_for_dispatch_json(self) -> list[dict[str, str]]:
         """
         Legacy JSON list of {value, label} for tests and any non-AJAX callers.
@@ -335,6 +435,43 @@ class IncidentDispatchForm(forms.ModelForm):
         for vol in self.volunteers_for_dispatch():
             rows.append({"value": str(vol.pk), "label": self._volunteer_label(vol)})
         return rows
+
+    def selected_resource_chips(self, field_name: str) -> list[dict[str, str]]:
+        """
+        Bound-form chip seed data for a hidden multi-select (equipment / vehicles).
+
+        Only loads the few posted PKs from the validation queryset — never the
+        full statewide pool — so failed POSTs can redisplay chips cheaply.
+        """
+        if not self.is_bound:
+            return []
+        raw = _multi_value_list(self.data, field_name)
+        parsed: list[int] = []
+        for pk_str in raw:
+            try:
+                parsed.append(int(pk_str))
+            except (TypeError, ValueError):
+                continue
+        if not parsed:
+            return []
+        field = self.fields.get(field_name)
+        if field is None:
+            return []
+        # Query only the selected PKs against the scoped validation queryset.
+        rows: list[dict[str, str]] = []
+        for obj in field.queryset.filter(pk__in=parsed):
+            rows.append({"value": str(obj.pk), "label": str(obj)})
+        return rows
+
+    @property
+    def selected_equipment_chips(self) -> list[dict[str, str]]:
+        """Template-safe chip seed for equipment (json_script)."""
+        return self.selected_resource_chips("equipment_items")
+
+    @property
+    def selected_vehicle_chips(self) -> list[dict[str, str]]:
+        """Template-safe chip seed for vehicles (json_script)."""
+        return self.selected_resource_chips("vehicles")
 
     def assignment_role_choices_json(self) -> list[dict[str, str]]:
         """
@@ -450,7 +587,7 @@ class IncidentDispatchForm(forms.ModelForm):
             pairs.append((volunteer, role))
 
         cleaned_data["dispatch_assignments"] = pairs
-        return cleaned_data
+        return self._clean_dispatch_soi_assignments(cleaned_data)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -534,6 +671,17 @@ class IncidentEditForm(IncidentDispatchForm):
             qs = qs.exclude(pk__in=assigned_ids)
         return qs
 
+    def sois_for_dispatch(self):
+        """Exclude SOIs already assigned to this incident from the empty-state pool."""
+        qs = super().sois_for_dispatch()
+        if self._incident:
+            assigned_ids = self._incident.soi_assignments.values_list(
+                "soi_id",
+                flat=True,
+            )
+            qs = qs.exclude(pk__in=assigned_ids)
+        return qs
+
     def clean(self):
         cleaned_data = super(IncidentDispatchForm, self).clean()
 
@@ -553,47 +701,70 @@ class IncidentEditForm(IncidentDispatchForm):
 
         if not raw_ids:
             cleaned_data["dispatch_assignments"] = []
-            return cleaned_data
+        else:
+            valid_roles = {choice for choice, _label in IncidentAssignmentRole.choices}
 
-        valid_roles = {choice for choice, _label in IncidentAssignmentRole.choices}
+            parsed_ids: list[int] = []
+            for pk_str in raw_ids:
+                try:
+                    parsed_ids.append(int(pk_str))
+                except (TypeError, ValueError) as exc:
+                    raise ValidationError(_("Invalid volunteer selection.")) from exc
 
-        parsed_ids: list[int] = []
-        for pk_str in raw_ids:
-            try:
-                parsed_ids.append(int(pk_str))
-            except (TypeError, ValueError) as exc:
-                raise ValidationError(_("Invalid volunteer selection.")) from exc
+            if self._incident:
+                already_assigned = set(
+                    self._incident.assignments.values_list("volunteer_id", flat=True),
+                )
+                overlap = already_assigned.intersection(parsed_ids)
+                if overlap:
+                    raise ValidationError(
+                        _(
+                            "One or more selected volunteers are already assigned "
+                            "to this incident.",
+                        ),
+                    )
 
-        if self._incident:
-            already_assigned = set(
-                self._incident.assignments.values_list("volunteer_id", flat=True),
+            # Use the base pool (not volunteers_for_dispatch) so already-assigned
+            # people hit the explicit overlap error above instead of "unknown".
+            allowed_volunteers = {
+                v.pk: v
+                for v in self._volunteer_pool_queryset().filter(pk__in=parsed_ids)
+            }
+
+            pairs: list[tuple[Volunteer, str]] = []
+            for pk, role in zip(parsed_ids, raw_roles, strict=True):
+                volunteer = allowed_volunteers.get(pk)
+                if volunteer is None:
+                    raise ValidationError(
+                        _("Unknown or inactive volunteer selected for this unit."),
+                    )
+                if role not in valid_roles:
+                    raise ValidationError(_("Invalid role selection."))
+                pairs.append((volunteer, role))
+
+            cleaned_data["dispatch_assignments"] = pairs
+
+        # SOI optional extras — reject already-assigned SOIs on this incident.
+        raw_soi_ids = _multi_value_list(self.data, "assignment_soi")
+        if raw_soi_ids and self._incident:
+            parsed_soi: list[int] = []
+            for pk_str in raw_soi_ids:
+                try:
+                    parsed_soi.append(int(pk_str))
+                except (TypeError, ValueError) as exc:
+                    raise ValidationError(_("Invalid SOI selection.")) from exc
+            already_soi = set(
+                self._incident.soi_assignments.values_list("soi_id", flat=True),
             )
-            overlap = already_assigned.intersection(parsed_ids)
-            if overlap:
+            if already_soi.intersection(parsed_soi):
                 raise ValidationError(
-                    _("One or more selected volunteers are already assigned to this incident."),
+                    _(
+                        "One or more selected SOIs are already assigned to this "
+                        "incident.",
+                    ),
                 )
 
-        # Use the base pool (not volunteers_for_dispatch) so already-assigned
-        # people hit the explicit overlap error above instead of "unknown".
-        allowed_volunteers = {
-            v.pk: v
-            for v in self._volunteer_pool_queryset().filter(pk__in=parsed_ids)
-        }
-
-        pairs: list[tuple[Volunteer, str]] = []
-        for pk, role in zip(parsed_ids, raw_roles, strict=True):
-            volunteer = allowed_volunteers.get(pk)
-            if volunteer is None:
-                raise ValidationError(
-                    _("Unknown or inactive volunteer selected for this unit."),
-                )
-            if role not in valid_roles:
-                raise ValidationError(_("Invalid role selection."))
-            pairs.append((volunteer, role))
-
-        cleaned_data["dispatch_assignments"] = pairs
-        return cleaned_data
+        return self._clean_dispatch_soi_assignments(cleaned_data)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

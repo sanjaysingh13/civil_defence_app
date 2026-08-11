@@ -12,12 +12,19 @@ syllabus table (TrainingSyllabusItem rows) via an inline formset.
 from __future__ import annotations
 
 from django import forms
+from django.db.models import Q
 from django.forms import inlineformset_factory
 from django.utils.translation import gettext_lazy as _
 
+from civil_defence_app.personnel.models import Soi
 from civil_defence_app.personnel.models import Unit
 from civil_defence_app.personnel.models import Volunteer
+from civil_defence_app.personnel.soi_scope import soi_autocomplete_label
+from civil_defence_app.personnel.soi_scope import soi_scope_shows_unit
 from civil_defence_app.personnel.volunteer_scope import is_volunteer_selection_admin
+from civil_defence_app.personnel.volunteer_scope import volunteer_autocomplete_label
+from civil_defence_app.personnel.volunteer_scope import volunteer_name_order
+from civil_defence_app.personnel.volunteer_scope import volunteer_scope_shows_unit
 
 from .models import Training
 from .models import TrainingInstance
@@ -233,11 +240,27 @@ class TrainingInstanceWithVolunteersForm(forms.Form):
         ),
     )
 
+    # Optional SOI enrolment — same Admin/UIC scope as volunteers.
+    sois = forms.ModelMultipleChoiceField(
+        label=_("SOIs to enrol"),
+        queryset=Soi.objects.none(),
+        required=False,
+        help_text=_("Optional. Type to search SOIs who will also attend this batch."),
+        widget=forms.SelectMultiple(
+            attrs={
+                "class": "form-select",
+                "id": "id_sois",
+                "aria-describedby": "sois-field-help",
+            }
+        ),
+    )
+
     def __init__(self, *args, user=None, **kwargs):
         # Store the requesting user so save_instance() can decide Admin vs UIC
         # scoping (Admin may pick any unit; UIC is locked to their own unit).
         # Volunteer queryset uses the shared helper: Admin = statewide,
         # UIC = managed unit tree (own unit + descendants).
+        from civil_defence_app.personnel.soi_scope import active_sois_queryset
         from civil_defence_app.personnel.volunteer_scope import (
             active_volunteers_queryset,
         )
@@ -248,11 +271,16 @@ class TrainingInstanceWithVolunteersForm(forms.Form):
         if is_admin:
             # Statewide pool — ModelMultipleChoiceField still validates posted PKs.
             self.fields["volunteers"].queryset = active_volunteers_queryset(user)
+            self.fields["sois"].queryset = active_sois_queryset(user)
         else:
-            # UIC: hide the organising-unit field and limit volunteers to the
+            # UIC: hide the organising-unit field and limit people to the
             # managed tree rooted at their account unit.
             self.fields.pop("unit")
             self.fields["volunteers"].queryset = active_volunteers_queryset(
+                user,
+                unit=getattr(user, "unit", None),
+            )
+            self.fields["sois"].queryset = active_sois_queryset(
                 user,
                 unit=getattr(user, "unit", None),
             )
@@ -294,12 +322,45 @@ class TrainingInstanceWithVolunteersForm(forms.Form):
 
 class TrainingInstanceEditForm(forms.ModelForm):
     """
-    Edit an existing TrainingInstance metadata (dates, venue, batch no, …).
+    Edit an existing TrainingInstance: metadata (dates, venue, …) plus
+    volunteer / SOI enrolment, using the same autocomplete chip UI as create.
 
-    Does not change attendance — enrolment stays on create / admin.
-    Used so import batches with blank dates can be given start/end dates that
-    then count as Training days on each volunteer's service log.
+    Attendance rows are not ModelForm fields — the view calls
+    ``sync_attendance()`` after ``save()`` to add/remove through-table rows
+    while preserving ``enrolled_by`` on people who stay enrolled.
     """
+
+    # Extra non-model fields: same widgets / help text as the create form so
+    # the edit template can reuse the same jQuery UI autocomplete + chips JS.
+    volunteers = forms.ModelMultipleChoiceField(
+        label=_("Volunteers enrolled"),
+        queryset=Volunteer.objects.none(),
+        required=True,
+        help_text=_(
+            "Type to search, then add or remove people. At least one volunteer is required."
+        ),
+        widget=forms.SelectMultiple(
+            attrs={
+                "class": "form-select",
+                "id": "id_volunteers",
+                "aria-describedby": "volunteers-field-help",
+            }
+        ),
+    )
+
+    sois = forms.ModelMultipleChoiceField(
+        label=_("SOIs enrolled"),
+        queryset=Soi.objects.none(),
+        required=False,
+        help_text=_("Optional. Type to search SOIs who will also attend this batch."),
+        widget=forms.SelectMultiple(
+            attrs={
+                "class": "form-select",
+                "id": "id_sois",
+                "aria-describedby": "sois-field-help",
+            }
+        ),
+    )
 
     class Meta:
         model = TrainingInstance
@@ -334,7 +395,19 @@ class TrainingInstanceEditForm(forms.ModelForm):
         """
         Admin may change organising unit; UIC keeps their unit and cannot
         reassign the batch to another district.
+
+        Volunteer / SOI querysets follow create-form scope (Admin statewide,
+        UIC managed tree). Already-enrolled people are always included in the
+        queryset so saving an edit cannot silently drop out-of-scope trainees
+        who were enrolled earlier (e.g. by Admin).
         """
+        # Import scope helpers lazily (same pattern as the create form) so
+        # forms.py stays light at import time and tests can patch helpers.
+        from civil_defence_app.personnel.soi_scope import active_sois_queryset
+        from civil_defence_app.personnel.volunteer_scope import (
+            active_volunteers_queryset,
+        )
+
         super().__init__(*args, **kwargs)
         self._user = user
         # Accept HTML date inputs on both GET (initial) and POST.
@@ -347,6 +420,44 @@ class TrainingInstanceEditForm(forms.ModelForm):
             # UIC: lock unit to the instance's current unit (usually their own).
             self.fields.pop("unit", None)
 
+        # ── Scope the people pickers (Admin = statewide, UIC = managed tree) ─
+        # ``unit`` for UIC is their account unit (form organising unit is locked).
+        scope_unit = None
+        if not is_volunteer_selection_admin(user):
+            scope_unit = getattr(user, "unit", None)
+
+        volunteer_qs = active_volunteers_queryset(user, unit=scope_unit)
+        soi_qs = active_sois_queryset(user, unit=scope_unit)
+
+        # PKs already on this batch — union into the queryset so ModelMultipleChoiceField
+        # still accepts them on POST even if they sit outside the UIC tree.
+        enrolled_volunteer_ids: list[int] = []
+        enrolled_soi_ids: list[int] = []
+        if self.instance and self.instance.pk:
+            enrolled_volunteer_ids = list(
+                self.instance.attendances.values_list("volunteer_id", flat=True),
+            )
+            enrolled_soi_ids = list(
+                self.instance.soi_attendances.values_list("soi_id", flat=True),
+            )
+            # Q(pk__in=…) | Q(pk__in=enrolled) keeps scoped + already enrolled.
+            if enrolled_volunteer_ids:
+                volunteer_qs = Volunteer.objects.filter(
+                    Q(pk__in=volunteer_qs.values("pk"))
+                    | Q(pk__in=enrolled_volunteer_ids),
+                ).select_related("unit").order_by(*volunteer_name_order())
+            if enrolled_soi_ids:
+                soi_qs = Soi.objects.filter(
+                    Q(pk__in=soi_qs.values("pk")) | Q(pk__in=enrolled_soi_ids),
+                ).select_related("unit").order_by("unit__name", "name")
+
+            # Prefill chips on GET with whoever is currently enrolled.
+            self.fields["volunteers"].initial = enrolled_volunteer_ids
+            self.fields["sois"].initial = enrolled_soi_ids
+
+        self.fields["volunteers"].queryset = volunteer_qs
+        self.fields["sois"].queryset = soi_qs
+
     def clean(self):
         cleaned = super().clean()
         start = cleaned.get("start_date")
@@ -356,6 +467,121 @@ class TrainingInstanceEditForm(forms.ModelForm):
                 _("End date cannot be before start date."),
             )
         return cleaned
+
+    def selected_volunteer_options(self) -> list[tuple[int, str]]:
+        """
+        ``(pk, label)`` pairs for the hidden multi-select / chips on the edit page.
+
+        On GET we use ``initial`` (current attendance). On a bound POST (including
+        validation errors) we use the submitted PKs so chips survive a failed save.
+        Labels match autocomplete (unit suffix for Admin / multi-unit UIC).
+        """
+        field = self.fields["volunteers"]
+        if self.is_bound:
+            # getlist keeps every posted volunteer PK even before full clean().
+            raw_ids = self.data.getlist("volunteers")
+            qs = field.queryset.filter(pk__in=raw_ids)
+        else:
+            initial = self.fields["volunteers"].initial or []
+            qs = field.queryset.filter(pk__in=initial)
+
+        show_unit = volunteer_scope_shows_unit(
+            self._user,
+            unit=getattr(self._user, "unit", None),
+        )
+        return [
+            (vol.pk, volunteer_autocomplete_label(vol, show_unit=show_unit))
+            for vol in qs
+        ]
+
+    def selected_soi_options(self) -> list[tuple[int, str]]:
+        """Same as ``selected_volunteer_options`` but for optional SOI chips."""
+        field = self.fields["sois"]
+        if self.is_bound:
+            raw_ids = self.data.getlist("sois")
+            qs = field.queryset.filter(pk__in=raw_ids)
+        else:
+            initial = self.fields["sois"].initial or []
+            qs = field.queryset.filter(pk__in=initial)
+
+        show_unit = soi_scope_shows_unit(
+            self._user,
+            unit=getattr(self._user, "unit", None),
+        )
+        return [
+            (soi.pk, soi_autocomplete_label(soi, show_unit=show_unit))
+            for soi in qs
+        ]
+
+    def sync_attendance(self, *, enrolled_by) -> tuple[int, int, int, int]:
+        """
+        Align TrainingAttendance / TrainingSoiAttendance with cleaned_data.
+
+        - New people get a fresh through-row with ``enrolled_by`` set.
+        - Removed people have their through-row deleted.
+        - People who stay enrolled keep their existing row (and enrolled_by).
+
+        Returns ``(vols_added, vols_removed, sois_added, sois_removed)`` for
+        the success message. Caller must wrap in ``transaction.atomic``.
+        """
+        from .models import TrainingAttendance
+        from .models import TrainingSoiAttendance
+
+        instance = self.instance
+        desired_vol_ids = {v.pk for v in self.cleaned_data["volunteers"]}
+        current_vol_ids = set(
+            instance.attendances.values_list("volunteer_id", flat=True),
+        )
+        vols_to_add = desired_vol_ids - current_vol_ids
+        vols_to_remove = current_vol_ids - desired_vol_ids
+
+        if vols_to_remove:
+            TrainingAttendance.objects.filter(
+                training_instance=instance,
+                volunteer_id__in=vols_to_remove,
+            ).delete()
+        if vols_to_add:
+            TrainingAttendance.objects.bulk_create(
+                [
+                    TrainingAttendance(
+                        volunteer_id=pk,
+                        training_instance=instance,
+                        enrolled_by=enrolled_by,
+                    )
+                    for pk in vols_to_add
+                ],
+            )
+
+        desired_soi_ids = {s.pk for s in (self.cleaned_data.get("sois") or [])}
+        current_soi_ids = set(
+            instance.soi_attendances.values_list("soi_id", flat=True),
+        )
+        sois_to_add = desired_soi_ids - current_soi_ids
+        sois_to_remove = current_soi_ids - desired_soi_ids
+
+        if sois_to_remove:
+            TrainingSoiAttendance.objects.filter(
+                training_instance=instance,
+                soi_id__in=sois_to_remove,
+            ).delete()
+        if sois_to_add:
+            TrainingSoiAttendance.objects.bulk_create(
+                [
+                    TrainingSoiAttendance(
+                        soi_id=pk,
+                        training_instance=instance,
+                        enrolled_by=enrolled_by,
+                    )
+                    for pk in sois_to_add
+                ],
+            )
+
+        return (
+            len(vols_to_add),
+            len(vols_to_remove),
+            len(sois_to_add),
+            len(sois_to_remove),
+        )
 
 
 class TrainingInstancePhotoUploadForm(forms.Form):

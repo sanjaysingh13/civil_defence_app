@@ -76,7 +76,7 @@
         equipment, or vehicles. People and resources already assigned stay on the incident — use this
         when the response continues into a second day and you need reinforcements.
       </div>
-      {% if incident.assignments.all or incident.equipment_allocations.all or incident.vehicle_allocations.all %}
+      {% if incident.assignments.all or incident.soi_assignments.all or incident.equipment_allocations.all or incident.vehicle_allocations.all %}
         <div class="card shadow-sm mb-4">
           <div class="card-header bg-secondary text-white fw-semibold">Currently Deployed</div>
           <div class="card-body small">
@@ -88,6 +88,16 @@
                   <li>
                     <a href="{% url 'personnel:volunteer-detail' a.volunteer.pk %}">{{ a.volunteer.name }}</a>
                     — {{ a.get_role_display }}
+                  </li>
+                {% endfor %}
+              </ul>
+            {% endif %}
+            {% if incident.soi_assignments.all %}
+              <p class="fw-semibold mb-1">SOIs ({{ incident.soi_assignments.count }})</p>
+              <ul class="mb-2">
+                {% for a in incident.soi_assignments.all %}
+                  <li>
+                    <a href="{% url 'personnel:soi-detail' a.soi.pk %}">{{ a.soi.name }}</a>
                   </li>
                 {% endfor %}
               </ul>
@@ -235,11 +245,45 @@
                   <div class="alert alert-warning py-1 px-2 mt-1 small">No active volunteers found in scope.</div>
                 {% endif %}
               </div>
+              <div class="dispatch-sois-field">
+                <span class="form-label fw-semibold d-block mb-1"
+                      id="sois-field-label">
+                  {% if is_edit %}
+                    Additional SOIs (optional)
+                  {% else %}
+                    SOIs to Dispatch (optional)
+                  {% endif %}
+                </span>
+                <p class="form-text text-muted small mb-2">
+                  Search by name to add Staff-officer Cum Instructors who will lead volunteer teams.
+                  Multiple SOIs may attend a major incident. Leave empty if none are needed yet.
+                </p>
+                <div class="mb-2" id="id_sois_autocomplete_wrap">
+                  <input type="text"
+                         class="form-control"
+                         id="id_sois_autocomplete"
+                         placeholder="Type to search SOIs by name…"
+                         autocomplete="off"
+                         aria-labelledby="sois-field-label" />
+                </div>
+                <div id="id_dispatch_soi_rows" class="d-flex flex-column gap-2"></div>
+                {% if not form.sois_for_dispatch.exists %}
+                  <div class="alert alert-warning py-1 px-2 mt-1 small">No active SOIs found in scope.</div>
+                {% endif %}
+              </div>
               <div>
-                <label for="{{ form.equipment_items.id_for_label }}"
-                       class="form-label fw-semibold">{{ form.equipment_items.label }}</label>
-                {{ form.equipment_items }}
-                <div class="form-text text-muted small">{{ form.equipment_items.help_text }}</div>
+                <label class="form-label fw-semibold" for="id_equipment_autocomplete">
+                  {{ form.equipment_items.label }}
+                </label>
+                <p class="form-text text-muted small mb-2">{{ form.equipment_items.help_text }}</p>
+                <input type="text"
+                       class="form-control"
+                       id="id_equipment_autocomplete"
+                       placeholder="Type to search equipment…"
+                       autocomplete="off" />
+                <div class="d-flex flex-wrap gap-2 mt-2 mb-1" id="id_equipment_chips" role="list"></div>
+                {# Empty multi-select: options added by JS only (never dump statewide pool). #}
+                <select name="equipment_items" id="id_equipment_items" multiple class="d-none" aria-hidden="true"></select>
                 {% if form.equipment_items.errors %}
                   <div class="invalid-feedback d-block text-danger small">
                     {% for e in form.equipment_items.errors %}
@@ -248,14 +292,19 @@
                     {% endfor %}
                   </div>
                 {% endif %}
-                {% if not form.equipment_items.field.queryset.exists %}
-                  <div class="alert alert-warning py-1 px-2 mt-1 small">No functional equipment found in scope.</div>
-                {% endif %}
               </div>
               <div>
-                <label for="{{ form.vehicles.id_for_label }}" class="form-label fw-semibold">{{ form.vehicles.label }}</label>
-                {{ form.vehicles }}
-                <div class="form-text text-muted small">{{ form.vehicles.help_text }}</div>
+                <label class="form-label fw-semibold" for="id_vehicles_autocomplete">
+                  {{ form.vehicles.label }}
+                </label>
+                <p class="form-text text-muted small mb-2">{{ form.vehicles.help_text }}</p>
+                <input type="text"
+                       class="form-control"
+                       id="id_vehicles_autocomplete"
+                       placeholder="Type to search vehicles…"
+                       autocomplete="off" />
+                <div class="d-flex flex-wrap gap-2 mt-2 mb-1" id="id_vehicles_chips" role="list"></div>
+                <select name="vehicles" id="id_vehicles" multiple class="d-none" aria-hidden="true"></select>
                 {% if form.vehicles.errors %}
                   <div class="invalid-feedback d-block text-danger small">
                     {% for e in form.vehicles.errors %}
@@ -263,9 +312,6 @@
                       <br />
                     {% endfor %}
                   </div>
-                {% endif %}
-                {% if not form.vehicles.field.queryset.exists %}
-                  <div class="alert alert-warning py-1 px-2 mt-1 small">No available vehicles found in scope.</div>
                 {% endif %}
               </div>
             </div>
@@ -297,13 +343,16 @@
 {% block inline_javascript %}
   {# Data feeds the JS below via json_script so no {% templatetag openblock %} for {% templatetag closeblock %} loops sit inside JavaScript — that kept HTML/JS formatters from corrupting the Django tags. #}
   {{ form.posted_dispatch_rows|json_script:"id-dispatch-rows-initial" }}
+  {{ form.posted_soi_dispatch_rows|json_script:"id-dispatch-soi-rows-initial" }}
   {{ form.assignment_role_choices_json|json_script:"id-dispatch-roles" }}
+  {{ form.selected_equipment_chips|json_script:"id-equipment-chips-initial" }}
+  {{ form.selected_vehicle_chips|json_script:"id-vehicles-chips-initial" }}
   <script>
     (function() {
       /*
        * Admins establish the owning unit for the incident record.
-       * Volunteers / equipment / vehicles are statewide for Admin, so the
-       * unit reload is optional context rather than a resource filter.
+       * Volunteers / equipment / vehicles use AJAX search (Admin statewide /
+       * UIC managed tree) so the page never embeds the full state inventory.
        */
       var unitSelect = document.getElementById("id_unit");
       if (unitSelect) {
@@ -317,26 +366,12 @@
         });
       }
 
-      /*
-       * Incident dispatch: AJAX autocomplete + one row per volunteer
-       * (hidden PK + role &lt;select&gt;). Waits for window "load" so deferred
-       * jQuery / jQuery UI from the head are available.
-       */
       window.addEventListener("load", function() {
         if (typeof jQuery === "undefined" || !jQuery.ui || !jQuery.ui.autocomplete) {
           return;
         }
         var $ = jQuery;
-        var $rowsHost = $("#id_dispatch_assignment_rows");
-        var $input = $("#id_volunteers_autocomplete");
-        if (!$rowsHost.length || !$input.length) {
-          return;
-        }
 
-        // Shared personnel search: Admin = statewide, UIC = managed unit tree.
-        var searchUrl = "{% url 'personnel:volunteer-search' %}";
-
-        // Role dropdown options stay embedded (small fixed list).
         function parseJsonScript(id) {
           var node = document.getElementById(id);
           if (!node || !node.textContent) {
@@ -349,108 +384,273 @@
           }
         }
 
-        var roleChoices = parseJsonScript("id-dispatch-roles");
-
-        function selectedIds() {
-          var ids = [];
-          $rowsHost.find('input[name="assignment_volunteer"]').each(function() {
-            ids.push(String($(this).val()));
-          });
-          return ids;
-        }
-
-        function buildRoleSelect(selectedValue) {
-          var $sel = $('<select name="assignment_role" class="form-select form-select-sm" aria-label="Role in incident"></select>');
-          var matched = false;
-          for (var i = 0; i < roleChoices.length; i++) {
-            var rc = roleChoices[i];
-            var $opt = $("<option></option>").attr("value", rc.v).text(rc.l);
-            if (selectedValue && rc.v === selectedValue) {
-              $opt.prop("selected", true);
-              matched = true;
-            }
-            $sel.append($opt);
+        /*
+         * Shared chip + hidden multi-select helper (equipment / vehicles).
+         * searchUrl hits personnel AJAX; initialRows re-seeds after failed POST.
+         */
+        function wireChipAutocomplete(opts) {
+          var $select = $(opts.selectId);
+          var $input = $(opts.inputId);
+          var $chips = $(opts.chipsId);
+          if (!$select.length || !$input.length || !$chips.length) {
+            return;
           }
-          if (!matched && $sel.find("option").length) {
-            $sel.find("option").first().prop("selected", true);
-          }
-          return $sel;
-        }
 
-        function addRow(label, value, roleValue) {
-          var $row = $('<div class="dispatch-assignment-row border rounded p-2 bg-light"></div>');
-          var $hidden = $('<input type="hidden" name="assignment_volunteer" />').attr("value", value);
-          var $name = $('<span class="badge bg-secondary me-2 align-middle"></span>').text(label);
-          var $roleWrap = $('<div class="d-inline-block align-middle" style="min-width: 11rem;"></div>');
-          $roleWrap.append(buildRoleSelect(roleValue || ""));
-          var $btn = $('<button type="button" class="btn btn-sm btn-outline-danger ms-2 align-middle" aria-label="Remove volunteer">×</button>');
-          $btn.on("click", function() {
-            $row.remove();
-            $input.removeClass("is-invalid");
-          });
-          $row.append($hidden, $name, $roleWrap, $btn);
-          $rowsHost.append($row);
-        }
-
-        var initialEl = document.getElementById("id-dispatch-rows-initial");
-        if (initialEl && initialEl.textContent) {
-          try {
-            var initial = JSON.parse(initialEl.textContent);
-            for (var k = 0; k < initial.length; k++) {
-              var r = initial[k];
-              addRow(r.label, r.value, r.role);
+          function selectedIds() {
+            var raw = $select.val();
+            if (!raw) {
+              return [];
             }
-          } catch (e) {
-            /* ignore */ }
-        }
+            return Array.isArray(raw) ? raw.map(String) : [String(raw)];
+          }
 
-        $input.autocomplete({
-          minLength: 1,
-          source: function(request, response) {
-            // Server applies Admin/UIC scope; client only drops already-picked PKs.
-            $.getJSON(searchUrl, { q: request.term })
-              .done(function(data) {
-                var taken = selectedIds();
-                var out = (data.results || []).filter(function(item) {
-                  return taken.indexOf(String(item.id)) === -1;
-                });
-                response(
-                  $.map(out, function(item) {
-                    return { label: item.label, value: String(item.id) };
-                  })
-                );
-              })
-              .fail(function() {
-                response([]);
+          function renderChips() {
+            $chips.empty();
+            var ids = selectedIds();
+            for (var i = 0; i < ids.length; i++) {
+              var id = ids[i];
+              var opt = $select.find("option").filter(function() {
+                return String($(this).val()) === String(id);
               });
-          },
-          select: function(event, ui) {
-            addRow(ui.item.label, ui.item.value);
-            $input.val("");
-            $input.removeClass("is-invalid");
-            return false;
-          },
-          focus: function() {
-            return false;
-          }
-        });
-
-        var form = document.querySelector("form");
-        if (form) {
-          form.addEventListener("submit", function() {
-            var requireVolunteers = {% if is_edit %}false{% else %}true{% endif %};
-            if (requireVolunteers && selectedIds().length === 0) {
-              $input.addClass("is-invalid");
-              var el = document.getElementById("id_volunteers_autocomplete_wrap");
-              if (el && el.scrollIntoView) {
-                el.scrollIntoView({
-                  behavior: "smooth",
-                  block: "center"
+              var label = opt.length ? opt.text() : id;
+              var $chip = $('<span class="badge bg-secondary d-inline-flex align-items-center gap-1 py-2 px-2" role="listitem"></span>');
+              $chip.append($("<span></span>").text(label));
+              var $btn = $('<button type="button" class="btn-close btn-close-white ms-1" aria-label="Remove"></button>');
+              (function(pk) {
+                $btn.on("click", function() {
+                  $select.find("option").filter(function() {
+                    return String($(this).val()) === String(pk);
+                  }).remove();
+                  renderChips();
                 });
-              }
+              })(id);
+              $chip.append($btn);
+              $chips.append($chip);
+            }
+          }
+
+          function addOption(label, value) {
+            var idStr = String(value);
+            if (selectedIds().indexOf(idStr) !== -1) {
+              return;
+            }
+            $("<option></option>")
+              .attr("value", idStr)
+              .prop("selected", true)
+              .text(label)
+              .appendTo($select);
+            renderChips();
+          }
+
+          var initial = parseJsonScript(opts.initialScriptId);
+          for (var k = 0; k < initial.length; k++) {
+            addOption(initial[k].label, initial[k].value);
+          }
+
+          $input.autocomplete({
+            minLength: 1,
+            source: function(request, response) {
+              $.getJSON(opts.searchUrl, { q: request.term })
+                .done(function(data) {
+                  var taken = selectedIds();
+                  var out = (data.results || []).filter(function(item) {
+                    return taken.indexOf(String(item.id)) === -1;
+                  });
+                  response(
+                    $.map(out, function(item) {
+                      return { label: item.label, value: String(item.id) };
+                    })
+                  );
+                })
+                .fail(function() {
+                  response([]);
+                });
+            },
+            select: function(event, ui) {
+              addOption(ui.item.label, ui.item.value);
+              $input.val("");
+              return false;
+            },
+            focus: function() {
+              return false;
             }
           });
         }
+
+        // ── Volunteers (role rows) ───────────────────────────────────────────
+        var $rowsHost = $("#id_dispatch_assignment_rows");
+        var $volInput = $("#id_volunteers_autocomplete");
+        if ($rowsHost.length && $volInput.length) {
+          var volSearchUrl = "{% url 'personnel:volunteer-search' %}";
+          var roleChoices = parseJsonScript("id-dispatch-roles");
+
+          function selectedVolIds() {
+            var ids = [];
+            $rowsHost.find('input[name="assignment_volunteer"]').each(function() {
+              ids.push(String($(this).val()));
+            });
+            return ids;
+          }
+
+          function buildRoleSelect(selectedValue) {
+            var $sel = $('<select name="assignment_role" class="form-select form-select-sm" aria-label="Role in incident"></select>');
+            var matched = false;
+            for (var i = 0; i < roleChoices.length; i++) {
+              var rc = roleChoices[i];
+              var $opt = $("<option></option>").attr("value", rc.v).text(rc.l);
+              if (selectedValue && rc.v === selectedValue) {
+                $opt.prop("selected", true);
+                matched = true;
+              }
+              $sel.append($opt);
+            }
+            if (!matched && $sel.find("option").length) {
+              $sel.find("option").first().prop("selected", true);
+            }
+            return $sel;
+          }
+
+          function addVolRow(label, value, roleValue) {
+            var $row = $('<div class="dispatch-assignment-row border rounded p-2 bg-light"></div>');
+            var $hidden = $('<input type="hidden" name="assignment_volunteer" />').attr("value", value);
+            var $name = $('<span class="badge bg-secondary me-2 align-middle"></span>').text(label);
+            var $roleWrap = $('<div class="d-inline-block align-middle" style="min-width: 11rem;"></div>');
+            $roleWrap.append(buildRoleSelect(roleValue || ""));
+            var $btn = $('<button type="button" class="btn btn-sm btn-outline-danger ms-2 align-middle" aria-label="Remove volunteer">×</button>');
+            $btn.on("click", function() {
+              $row.remove();
+              $volInput.removeClass("is-invalid");
+            });
+            $row.append($hidden, $name, $roleWrap, $btn);
+            $rowsHost.append($row);
+          }
+
+          var initialVol = parseJsonScript("id-dispatch-rows-initial");
+          for (var vk = 0; vk < initialVol.length; vk++) {
+            addVolRow(initialVol[vk].label, initialVol[vk].value, initialVol[vk].role);
+          }
+
+          $volInput.autocomplete({
+            minLength: 1,
+            source: function(request, response) {
+              $.getJSON(volSearchUrl, { q: request.term })
+                .done(function(data) {
+                  var taken = selectedVolIds();
+                  var out = (data.results || []).filter(function(item) {
+                    return taken.indexOf(String(item.id)) === -1;
+                  });
+                  response(
+                    $.map(out, function(item) {
+                      return { label: item.label, value: String(item.id) };
+                    })
+                  );
+                })
+                .fail(function() {
+                  response([]);
+                });
+            },
+            select: function(event, ui) {
+              addVolRow(ui.item.label, ui.item.value);
+              $volInput.val("");
+              $volInput.removeClass("is-invalid");
+              return false;
+            },
+            focus: function() {
+              return false;
+            }
+          });
+
+          var form = document.querySelector("form");
+          if (form) {
+            form.addEventListener("submit", function() {
+              var requireVolunteers = {% if is_edit %}false{% else %}true{% endif %};
+              if (requireVolunteers && selectedVolIds().length === 0) {
+                $volInput.addClass("is-invalid");
+                var el = document.getElementById("id_volunteers_autocomplete_wrap");
+                if (el && el.scrollIntoView) {
+                  el.scrollIntoView({ behavior: "smooth", block: "center" });
+                }
+              }
+            });
+          }
+        }
+
+        // ── SOIs (multi-select rows, no role) ────────────────────────────────
+        var $soiRowsHost = $("#id_dispatch_soi_rows");
+        var $soiInput = $("#id_sois_autocomplete");
+        if ($soiRowsHost.length && $soiInput.length) {
+          var soiSearchUrl = "{% url 'personnel:soi-search' %}";
+
+          function selectedSoiIds() {
+            var ids = [];
+            $soiRowsHost.find('input[name="assignment_soi"]').each(function() {
+              ids.push(String($(this).val()));
+            });
+            return ids;
+          }
+
+          function addSoiRow(label, value) {
+            var $row = $('<div class="dispatch-soi-row border rounded p-2 bg-light"></div>');
+            var $hidden = $('<input type="hidden" name="assignment_soi" />').attr("value", value);
+            var $name = $('<span class="badge bg-dark me-2 align-middle"></span>').text(label);
+            var $btn = $('<button type="button" class="btn btn-sm btn-outline-danger ms-2 align-middle" aria-label="Remove SOI">×</button>');
+            $btn.on("click", function() {
+              $row.remove();
+            });
+            $row.append($hidden, $name, $btn);
+            $soiRowsHost.append($row);
+          }
+
+          var initialSoi = parseJsonScript("id-dispatch-soi-rows-initial");
+          for (var sk = 0; sk < initialSoi.length; sk++) {
+            addSoiRow(initialSoi[sk].label, initialSoi[sk].value);
+          }
+
+          $soiInput.autocomplete({
+            minLength: 1,
+            source: function(request, response) {
+              $.getJSON(soiSearchUrl, { q: request.term })
+                .done(function(data) {
+                  var taken = selectedSoiIds();
+                  var out = (data.results || []).filter(function(item) {
+                    return taken.indexOf(String(item.id)) === -1;
+                  });
+                  response(
+                    $.map(out, function(item) {
+                      return { label: item.label, value: String(item.id) };
+                    })
+                  );
+                })
+                .fail(function() {
+                  response([]);
+                });
+            },
+            select: function(event, ui) {
+              addSoiRow(ui.item.label, ui.item.value);
+              $soiInput.val("");
+              return false;
+            },
+            focus: function() {
+              return false;
+            }
+          });
+        }
+
+        // ── Equipment + vehicles (chip multi-select) ─────────────────────────
+        wireChipAutocomplete({
+          selectId: "#id_equipment_items",
+          inputId: "#id_equipment_autocomplete",
+          chipsId: "#id_equipment_chips",
+          searchUrl: "{% url 'personnel:equipment-search' %}",
+          initialScriptId: "id-equipment-chips-initial"
+        });
+        wireChipAutocomplete({
+          selectId: "#id_vehicles",
+          inputId: "#id_vehicles_autocomplete",
+          chipsId: "#id_vehicles_chips",
+          searchUrl: "{% url 'personnel:vehicle-search' %}",
+          initialScriptId: "id-vehicles-chips-initial"
+        });
       });
     })();
   </script>

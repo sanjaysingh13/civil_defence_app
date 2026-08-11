@@ -102,6 +102,23 @@
             <div class="invalid-feedback d-block text-danger small">{{ e }}</div>
           {% endfor %}
         </div>
+
+        <div class="col-12">
+          <label class="form-label fw-semibold" id="sois-field-label" for="id_sois_autocomplete">
+            SOIs to enrol (optional)
+          </label>
+          <p class="form-text small text-muted mb-2" id="sois-field-help">{{ form.sois.help_text }}</p>
+
+          <input type="text" class="form-control" id="id_sois_autocomplete" placeholder="Type to search SOIs by name…" autocomplete="off" aria-labelledby="sois-field-label" />
+
+          <div class="d-flex flex-wrap gap-2 mt-2 mb-1" id="id_sois_chips" role="list"></div>
+
+          <select name="sois" id="id_sois" multiple class="d-none" aria-hidden="true"></select>
+
+          {% for e in form.sois.errors %}
+            <div class="invalid-feedback d-block text-danger small">{{ e }}</div>
+          {% endfor %}
+        </div>
       </div>
 
       <div class="d-flex gap-2 mt-4">
@@ -216,6 +233,87 @@
         });
 
         renderChips();
+
+        // ── Optional SOI enrolment chips (same pattern as volunteers) ────────
+        var soiSearchUrl = "{% url 'personnel:soi-search' %}";
+        var $soiSelect = $("#id_sois");
+        var $soiInput = $("#id_sois_autocomplete");
+        var $soiChips = $("#id_sois_chips");
+        if ($soiSelect.length && $soiInput.length) {
+            function selectedSoiIds() {
+                var raw = $soiSelect.val();
+                if (!raw) {
+                    return [];
+                }
+                return Array.isArray(raw) ? raw.map(String) : [String(raw)];
+            }
+
+            function renderSoiChips() {
+                $soiChips.empty();
+                var ids = selectedSoiIds();
+                for (var i = 0; i < ids.length; i++) {
+                    var id = ids[i];
+                    var opt = $soiSelect.find("option").filter(function() {
+                        return String($(this).val()) === String(id);
+                    });
+                    var label = opt.length ? opt.text() : id;
+                    var $chip = $('<span class="badge bg-dark d-inline-flex align-items-center gap-1 py-2 px-2" role="listitem"></span>');
+                    $chip.append($("<span></span>").text(label));
+                    var $btn = $('<button type="button" class="btn-close btn-close-white ms-1" aria-label="Remove"></button>');
+                    (function(pk) {
+                        $btn.on("click", function() {
+                            $soiSelect.find("option").filter(function() {
+                                return String($(this).val()) === String(pk);
+                            }).remove();
+                            renderSoiChips();
+                        });
+                    })(id);
+                    $chip.append($btn);
+                    $soiChips.append($chip);
+                }
+            }
+
+            $soiInput.autocomplete({
+                minLength: 1,
+                source: function(request, response) {
+                    $.getJSON(soiSearchUrl, { q: request.term })
+                        .done(function(data) {
+                            var taken = selectedSoiIds();
+                            var out = (data.results || []).filter(function(item) {
+                                return taken.indexOf(String(item.id)) === -1;
+                            });
+                            response(
+                                $.map(out, function(item) {
+                                    return { label: item.label, value: item.id };
+                                })
+                            );
+                        })
+                        .fail(function() {
+                            response([]);
+                        });
+                },
+                select: function(event, ui) {
+                    var idStr = String(ui.item.value);
+                    if (selectedSoiIds().indexOf(idStr) !== -1) {
+                        $soiInput.val("");
+                        return false;
+                    }
+                    $("<option></option>")
+                        .attr("value", idStr)
+                        .prop("selected", true)
+                        .text(ui.item.label)
+                        .appendTo($soiSelect);
+                    $soiInput.val("");
+                    renderSoiChips();
+                    return false;
+                },
+                focus: function() {
+                    return false;
+                }
+            });
+
+            renderSoiChips();
+        }
     });
 })();
 </script>

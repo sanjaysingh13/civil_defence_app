@@ -10,10 +10,12 @@ from django.test import Client
 from django.urls import reverse
 
 from civil_defence_app.incidents.tests.factories import AdminUserFactory
+from civil_defence_app.incidents.tests.factories import SoiFactory
 from civil_defence_app.incidents.tests.factories import UICUserFactory
 from civil_defence_app.incidents.tests.factories import UnitFactory
 from civil_defence_app.incidents.tests.factories import VolunteerFactory
 from civil_defence_app.training.models import TrainingAttendance
+from civil_defence_app.training.models import TrainingSoiAttendance
 from civil_defence_app.users.models import User
 from civil_defence_app.users.models import UserRole
 
@@ -280,6 +282,45 @@ class TestTrainingInstanceCreateView:
         assert inst.location == "Community Hall"
         # Audit: who enrolled this trainee must be the UIC who submitted.
         assert att.enrolled_by_id == uic.pk
+
+    def test_uic_post_enrols_soi_alongside_volunteers(self):
+        """Optional SOI enrolment creates TrainingSoiAttendance on the same batch."""
+        unit = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit)
+        training = TrainingFactory.create()
+        vol = VolunteerFactory.create(unit=unit, name="Trainee Vol")
+        soi = SoiFactory.create(unit=unit, name="Trainee Soi")
+        r = _login(uic).post(
+            self.url,
+            {
+                "training": training.pk,
+                "volunteers": [vol.pk],
+                "sois": [soi.pk],
+            },
+        )
+        assert r.status_code == 302
+        vol_att = TrainingAttendance.objects.get(volunteer=vol)
+        soi_att = TrainingSoiAttendance.objects.get(soi=soi)
+        assert soi_att.training_instance_id == vol_att.training_instance_id
+        assert soi_att.enrolled_by_id == uic.pk
+
+    def test_uic_cannot_enrol_foreign_soi(self):
+        unit_a = UnitFactory.create()
+        unit_b = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit_a)
+        training = TrainingFactory.create()
+        vol = VolunteerFactory.create(unit=unit_a)
+        foreign = SoiFactory.create(unit=unit_b)
+        r = _login(uic).post(
+            self.url,
+            {
+                "training": training.pk,
+                "volunteers": [vol.pk],
+                "sois": [foreign.pk],
+            },
+        )
+        assert r.status_code == 200
+        assert not TrainingSoiAttendance.objects.filter(soi=foreign).exists()
 
     def test_uic_may_enrol_descendant_unit_volunteer(self):
         """Parent HQ UIC managed tree includes child-unit volunteers."""
@@ -606,7 +647,7 @@ class TestTrainingInstanceDetailView:
 
 
 class TestTrainingInstanceUpdateView:
-    """Edit batch dates/metadata so Training days appear on volunteer service logs."""
+    """Edit batch dates/metadata and add/remove enrolled trainees."""
 
     def test_detail_shows_edit_button_for_owning_uic(self):
         uic = UICUserFactory.create()
@@ -632,6 +673,13 @@ class TestTrainingInstanceUpdateView:
             start_date=None,
             end_date=None,
         )
+        # Edit form requires at least one volunteer (same as create).
+        vol = VolunteerFactory.create(unit=instance.unit)
+        TrainingAttendance.objects.create(
+            volunteer=vol,
+            training_instance=instance,
+            enrolled_by=admin,
+        )
         url = reverse("training:instance-edit", kwargs={"pk": instance.pk})
         r = _login(admin).post(
             url,
@@ -644,12 +692,128 @@ class TestTrainingInstanceUpdateView:
                 "end_date": "2016-02-19",
                 "instructor": "",
                 "notes": "",
+                "volunteers": [vol.pk],
             },
         )
         assert r.status_code == 302
         instance.refresh_from_db()
         assert instance.start_date == date(2016, 2, 15)
         assert instance.end_date == date(2016, 2, 19)
+
+    def test_edit_get_shows_enrolled_volunteer_in_hidden_select(self):
+        """GET edit page pre-fills the volunteers multi-select for chip UI."""
+        unit = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit)
+        instance = TrainingInstanceFactory.create(unit=unit)
+        vol = VolunteerFactory.create(unit=unit, name="Already Enrolled")
+        TrainingAttendance.objects.create(
+            volunteer=vol,
+            training_instance=instance,
+            enrolled_by=uic,
+        )
+        url = reverse("training:instance-edit", kwargs={"pk": instance.pk})
+        html = _login(uic).get(url).content.decode()
+        assert 'id="id_volunteers"' in html
+        assert f'value="{vol.pk}"' in html
+        assert "Already Enrolled" in html
+        assert 'id="id_volunteers_autocomplete"' in html
+
+    def test_uic_can_add_and_remove_volunteers_on_edit(self):
+        """POST edit syncs attendance: keep A, drop B, add C; preserve enrolled_by on A."""
+        unit = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit)
+        other_enroller = AdminUserFactory.create()
+        instance = TrainingInstanceFactory.create(unit=unit)
+        vol_keep = VolunteerFactory.create(unit=unit, name="Keep Me")
+        vol_drop = VolunteerFactory.create(unit=unit, name="Drop Me")
+        vol_add = VolunteerFactory.create(unit=unit, name="Add Me")
+        TrainingAttendance.objects.create(
+            volunteer=vol_keep,
+            training_instance=instance,
+            enrolled_by=other_enroller,
+        )
+        TrainingAttendance.objects.create(
+            volunteer=vol_drop,
+            training_instance=instance,
+            enrolled_by=other_enroller,
+        )
+        url = reverse("training:instance-edit", kwargs={"pk": instance.pk})
+        r = _login(uic).post(
+            url,
+            {
+                "training": instance.training_id,
+                "batch_no": "",
+                "location": instance.location or "",
+                "start_date": "",
+                "end_date": "",
+                "instructor": "",
+                "notes": "",
+                "volunteers": [vol_keep.pk, vol_add.pk],
+            },
+        )
+        assert r.status_code == 302
+        assert set(
+            TrainingAttendance.objects.filter(
+                training_instance=instance,
+            ).values_list("volunteer_id", flat=True),
+        ) == {vol_keep.pk, vol_add.pk}
+        # Existing row kept — enrolled_by must not be overwritten.
+        keep_att = TrainingAttendance.objects.get(
+            training_instance=instance,
+            volunteer=vol_keep,
+        )
+        assert keep_att.enrolled_by_id == other_enroller.pk
+        # New row audited to the editor.
+        add_att = TrainingAttendance.objects.get(
+            training_instance=instance,
+            volunteer=vol_add,
+        )
+        assert add_att.enrolled_by_id == uic.pk
+
+    def test_uic_can_add_and_remove_sois_on_edit(self):
+        unit = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit)
+        instance = TrainingInstanceFactory.create(unit=unit)
+        vol = VolunteerFactory.create(unit=unit)
+        soi_keep = SoiFactory.create(unit=unit, name="Keep Soi")
+        soi_drop = SoiFactory.create(unit=unit, name="Drop Soi")
+        soi_add = SoiFactory.create(unit=unit, name="Add Soi")
+        TrainingAttendance.objects.create(
+            volunteer=vol,
+            training_instance=instance,
+            enrolled_by=uic,
+        )
+        TrainingSoiAttendance.objects.create(
+            soi=soi_keep,
+            training_instance=instance,
+            enrolled_by=uic,
+        )
+        TrainingSoiAttendance.objects.create(
+            soi=soi_drop,
+            training_instance=instance,
+            enrolled_by=uic,
+        )
+        url = reverse("training:instance-edit", kwargs={"pk": instance.pk})
+        r = _login(uic).post(
+            url,
+            {
+                "training": instance.training_id,
+                "batch_no": "",
+                "location": "",
+                "start_date": "",
+                "end_date": "",
+                "instructor": "",
+                "notes": "",
+                "volunteers": [vol.pk],
+                "sois": [soi_keep.pk, soi_add.pk],
+            },
+        )
+        assert r.status_code == 302
+        assert set(
+            TrainingSoiAttendance.objects.filter(
+                training_instance=instance,
+            ).values_list("soi_id", flat=True),
+        ) == {soi_keep.pk, soi_add.pk}
 
 
 # ─────────────────────────────────────────────────────────────────────────────

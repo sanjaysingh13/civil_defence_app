@@ -5,6 +5,8 @@ Mounted under "incident/" prefix with namespace "incidents".
 URL patterns:
   /incident/                    → incident-list   — paginated table of all incidents
   /incident/dispatch/           → incident-dispatch — log new incident + dispatch resources
+  /incident/showcase/           → showcase-latest — public featured Showcase (no login)
+  /incident/showcase/<pk>/      → showcase-detail — public Showcase by id (no login)
   /incident/<pk>/               → incident-detail — full detail card for one incident
   /incident/<pk>/edit/          → incident-edit   — update open incident + add resources
   /incident/<pk>/report/        → incident-report — file post-incident report + upload media
@@ -34,6 +36,20 @@ urlpatterns = [
         "dispatch/",
         views.IncidentDispatchView.as_view(),
         name="incident-dispatch",
+    ),
+
+    # ── Public Showcase (no login) — must stay before "<int:pk>/" ─────────────
+    # GET /incident/showcase/ → newest published Showcase (or empty state)
+    path(
+        "showcase/",
+        views.ShowcaseLatestView.as_view(),
+        name="showcase-latest",
+    ),
+    # GET /incident/showcase/<pk>/ → one published Showcase + older/newer arrows
+    path(
+        "showcase/<int:pk>/",
+        views.ShowcaseDetailView.as_view(),
+        name="showcase-detail",
     ),
 
     # ── Full detail of a single incident ─────────────────────────────────────

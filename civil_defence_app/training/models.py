@@ -389,3 +389,192 @@ class TrainingAttendance(TimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.volunteer.name} @ {self.training_instance}"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# TRAINING SOI ATTENDANCE  (M2M through-table: Soi ↔ TrainingInstance)
+#
+# SOIs participate in the same training batches as Volunteers. We keep a
+# separate through-table so volunteer uniqueness constraints and wage/service
+# log logic stay untouched.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TrainingSoiAttendance(TimeStampedModel):
+    """
+    Links an SOI to a specific TrainingInstance they attended.
+
+    Mirrors TrainingAttendance: notes + enrolled_by audit fields, unique per
+    (soi, training_instance).
+    """
+
+    soi = models.ForeignKey(
+        "personnel.Soi",
+        verbose_name=_("SOI"),
+        on_delete=models.CASCADE,
+        related_name="training_attendances",
+    )
+
+    training_instance = models.ForeignKey(
+        "training.TrainingInstance",
+        verbose_name=_("Training Instance"),
+        on_delete=models.CASCADE,
+        related_name="soi_attendances",
+    )
+
+    notes = models.TextField(_("Notes"), blank=True, default="")
+
+    enrolled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name=_("Enrolled By"),
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="soi_enrollments_made",
+    )
+
+    class Meta:
+        verbose_name = _("Training SOI Attendance")
+        verbose_name_plural = _("Training SOI Attendances")
+        ordering = ["-training_instance__start_date"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["soi", "training_instance"],
+                name="unique_soi_attendance_per_instance",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.soi.name} @ {self.training_instance}"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# AWARENESS PROGRAMME
+#
+# TODO: Full website CRUD / photo management UI for Awareness Programmes is
+# not implemented yet. Operators can create records via Django Admin for now.
+# These events are citizen-facing awareness sessions (a kind of training for
+# the public), conducted by SOIs, stored in the training app.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def awareness_programme_photo_path(
+    instance: "AwarenessProgrammePhoto",
+    filename: str,
+) -> str:
+    """
+    MEDIA path for an Awareness Programme event photograph.
+
+    Uses pathlib.Path so client-supplied directory segments in ``filename``
+    are stripped (same safety pattern as other upload_to helpers).
+    """
+    safe_name = Path(filename).name
+    return f"training_media/awareness/{instance.awareness_programme_id}/{safe_name}"
+
+
+class AwarenessProgramme(TimeStampedModel):
+    """
+    A public Awareness Programme conducted by one or more SOIs.
+
+    Fields match the operational record: organising unit, conducting SOIs,
+    participant count, venue, theme, and optional event date. Photos live on
+    AwarenessProgrammePhoto.
+
+    TODO: Add website list/detail/create forms and photo upload UI (admin-only
+    for now).
+    """
+
+    unit = models.ForeignKey(
+        "personnel.Unit",
+        verbose_name=_("Unit"),
+        on_delete=models.PROTECT,
+        related_name="awareness_programmes",
+    )
+
+    # Several SOIs may jointly conduct one programme.
+    sois_conducting = models.ManyToManyField(
+        "personnel.Soi",
+        verbose_name=_("SOIs Conducting"),
+        related_name="awareness_programmes_conducted",
+        blank=True,
+    )
+
+    number_of_participants = models.PositiveIntegerField(
+        _("Number of Participants"),
+        default=0,
+        help_text=_("Approximate or exact headcount of citizens who attended."),
+    )
+
+    venue = models.CharField(
+        _("Venue"),
+        max_length=500,
+        blank=True,
+        default="",
+    )
+
+    theme = models.TextField(
+        _("Theme"),
+        blank=True,
+        default="",
+        help_text=_("Topic or theme of the awareness session."),
+    )
+
+    # Optional calendar date so lists can sort chronologically later.
+    event_date = models.DateField(
+        _("Event Date"),
+        null=True,
+        blank=True,
+    )
+
+    class Meta:
+        verbose_name = _("Awareness Programme")
+        verbose_name_plural = _("Awareness Programmes")
+        ordering = ["-event_date", "-created_at"]
+
+    def __str__(self) -> str:
+        # Prefer theme snippet + unit for admin list readability.
+        theme_bit = (self.theme or "").strip()[:40] or _("Awareness Programme")
+        return f"{theme_bit} ({self.unit.name})"
+
+
+class AwarenessProgrammePhoto(TimeStampedModel):
+    """
+    One photograph attached to an AwarenessProgramme.
+
+    TODO: Wire upload/delete into the future Awareness Programme website UI.
+    """
+
+    awareness_programme = models.ForeignKey(
+        "training.AwarenessProgramme",
+        verbose_name=_("Awareness Programme"),
+        on_delete=models.CASCADE,
+        related_name="photos",
+    )
+
+    image = models.ImageField(
+        _("Photograph"),
+        upload_to=awareness_programme_photo_path,
+        help_text=_("JPEG, PNG, GIF or WebP photograph of the event"),
+    )
+
+    caption = models.CharField(_("Caption"), max_length=255, blank=True, default="")
+
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name=_("Uploaded By"),
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="awareness_photos_uploaded",
+    )
+
+    sort_order = models.PositiveIntegerField(_("Sort order"), default=0)
+
+    class Meta:
+        verbose_name = _("Awareness Programme Photograph")
+        verbose_name_plural = _("Awareness Programme Photographs")
+        ordering = ["sort_order", "pk"]
+
+    def __str__(self) -> str:
+        label = self.caption or Path(self.image.name).name
+        return f"{self.awareness_programme_id} — {label}"

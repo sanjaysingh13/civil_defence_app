@@ -40,6 +40,52 @@ def test_training_admin_instance_count():
     assert ma.instance_count(training) == 2
 
 
+def test_training_admin_mutate_permissions_admin_only():
+    """
+    Catalogue programmes: only application Admin / superuser may add/change/delete.
+
+    Matches the website TrainingProgrammeCreateView / UpdateView gate so a
+    staff UIC with model perms cannot redefine programmes via /admin/.
+    """
+    from civil_defence_app.incidents.tests.factories import AdminUserFactory
+    from civil_defence_app.incidents.tests.factories import UICUserFactory
+    from civil_defence_app.users.models import UserRole
+
+    ma = TrainingAdmin(Training, AdminSite())
+    rf = RequestFactory()
+
+    # Application Admin (staff) — full mutate access.
+    admin_req = rf.get("/admin/")
+    admin_req.user = AdminUserFactory.create()
+    assert ma.has_add_permission(admin_req) is True
+    assert ma.has_change_permission(admin_req) is True
+    assert ma.has_delete_permission(admin_req) is True
+    assert ma.has_view_permission(admin_req) is True
+
+    # UIC who is also Django staff — may view (autocomplete) but not mutate.
+    uic_req = rf.get("/admin/")
+    uic = UICUserFactory.create()
+    uic.is_staff = True
+    uic.save(update_fields=["is_staff"])
+    uic_req.user = uic
+    assert ma.has_add_permission(uic_req) is False
+    assert ma.has_change_permission(uic_req) is False
+    assert ma.has_delete_permission(uic_req) is False
+    assert ma.has_view_permission(uic_req) is True
+
+    # Plain volunteer staff account — same: view yes, mutate no.
+    vol_req = rf.get("/admin/")
+    vol_req.user = get_user_model().objects.create_user(
+        username="vol_staff",
+        password="password",
+        is_staff=True,
+        role=UserRole.VOLUNTEER,
+    )
+    assert ma.has_add_permission(vol_req) is False
+    assert ma.has_change_permission(vol_req) is False
+    assert ma.has_view_permission(vol_req) is True
+
+
 def test_training_instance_admin_hides_inline_for_large_batches():
     """Large attendance lists drop the attendance inline but keep photographs."""
     instance = TrainingInstanceFactory.create()

@@ -161,7 +161,11 @@ uv run gunicorn -c config/gunicorn/prod.py
 
 Binds **`127.0.0.1:8000`**, logs to **stdout/stderr**, **foreground**, PID under **`run/gunicorn.pid`** (directory is created automatically; `run/` is gitignored). This config **sets `DJANGO_SETTINGS_MODULE` to `config.settings.production`** so you still get production behavior (e.g. **Brevo**) even if your shell exports **`config.settings.local`** for `manage.py`. It also **`setdefault`s `DJANGO_INSECURE_LOCAL_COOKIES=True`** so **CSRF cookies work on plain `http://127.0.0.1:8000`** (browsers reject `__Secure-csrftoken` there). Export **`DJANGO_INSECURE_LOCAL_COOKIES=False`** before starting Gunicorn if you only use **HTTPS** via the tunnel and want stricter cookies.
 
+On macOS, this config also **`setdefault`s `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES`** so Gunicorn’s `fork()` workers are not aborted by Apple’s Objective-C runtime (see troubleshooting below). Prefer exporting that variable in the shell before start if you still see the crash with an older process that loaded ObjC before the config ran. Do **not** set Gunicorn **`preload_app`** on macOS.
+
 ```bash
+# Optional but recommended on macOS if workers die immediately after boot:
+export OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES
 uv run gunicorn -c config/gunicorn/prod_local.py
 ```
 
@@ -219,6 +223,7 @@ For periodic tasks, run **celery beat** in a separate process (see `README.md`).
 | **404 on /static/** | Run `collectstatic`; ensure `DJANGO_USE_AWS_STORAGE=False` so WhiteNoise is enabled. |
 | **Email not sent** | `BREVO_API_KEY`, verified sender, Brevo quotas/suppression lists. |
 | **Cannot write PID/logs** | Use `config/gunicorn/prod_local.py` or adjust paths in `prod.py`. |
+| **Worker SIGKILL / “Perhaps out of memory?” plus `NSMutableString` / `objc_initializeAfterForkError`** | **Not OOM.** On macOS, Gunicorn’s master `fork()`s after something initialized Objective-C; the child is aborted and Gunicorn mislabels SIGKILL as OOM. Fix: use `config/gunicorn/prod_local.py` (sets `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` on Darwin), or export that env var **before** starting Gunicorn; restart the master so workers are spawned under the new env. Do not enable `preload_app` on macOS. Linux `prod.py` is unaffected. |
 
 ---
 

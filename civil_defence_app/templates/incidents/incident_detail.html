@@ -141,19 +141,25 @@
           <div class="card-header bg-secondary text-white fw-semibold small">Response Summary</div>
           <div class="card-body">
             <div class="row text-center g-2">
-              <div class="col-4">
+              <div class="col-3">
+                <div class="border rounded py-2">
+                  <div class="fs-3 fw-bold text-dark">{{ incident.soi_assignments.count }}</div>
+                  <div class="small text-muted">SOIs</div>
+                </div>
+              </div>
+              <div class="col-3">
                 <div class="border rounded py-2">
                   <div class="fs-3 fw-bold text-primary">{{ incident.assignments.count }}</div>
                   <div class="small text-muted">Volunteers</div>
                 </div>
               </div>
-              <div class="col-4">
+              <div class="col-3">
                 <div class="border rounded py-2">
                   <div class="fs-3 fw-bold text-success">{{ incident.equipment_allocations.count }}</div>
                   <div class="small text-muted">Equipment</div>
                 </div>
               </div>
-              <div class="col-4">
+              <div class="col-3">
                 <div class="border rounded py-2">
                   <div class="fs-3 fw-bold text-warning">{{ incident.vehicle_allocations.count }}</div>
                   <div class="small text-muted">Vehicles</div>
@@ -164,6 +170,45 @@
         </div>
       </div>
     </div>
+    {% if incident.soi_assignments.all %}
+      <div class="card shadow-sm mb-3">
+        <div class="card-header fw-semibold bg-dark text-white">Dispatched SOIs</div>
+        <div class="card-body p-0">
+          <div class="table-responsive">
+            <table class="table table-sm table-striped table-hover mb-0 align-middle small">
+              <thead class="table-dark">
+                <tr>
+                  <th>#</th>
+                  <th>Name</th>
+                  <th>Unit</th>
+                  <th>Notes</th>
+                  <th>Assigned by</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for a in incident.soi_assignments.all %}
+                  <tr>
+                    <td class="text-muted">{{ forloop.counter }}</td>
+                    <td class="fw-semibold">
+                      <a href="{% url 'personnel:soi-detail' a.soi.pk %}">{{ a.soi.name }}</a>
+                    </td>
+                    <td>{{ a.soi.unit.name }}</td>
+                    <td>{{ a.notes|default:"—"|truncatechars:60 }}</td>
+                    <td class="text-muted">
+                      {% if a.assigned_by %}
+                        {{ a.assigned_by.name|default:a.assigned_by.username }}
+                      {% else %}
+                        —
+                      {% endif %}
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    {% endif %}
     {% if incident.assignments.all %}
       <div class="card shadow-sm mb-3">
         <div class="card-header fw-semibold bg-primary text-white">&#x1F465; Dispatched Volunteers</div>

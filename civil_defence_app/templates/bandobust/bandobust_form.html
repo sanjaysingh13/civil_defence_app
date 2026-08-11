@@ -112,7 +112,6 @@
             {% if form.volunteers.help_text %}
               <p class="form-text small text-muted mb-2">{{ form.volunteers.help_text }}</p>
             {% endif %}
-            {# Autocomplete input; selected people become chips + hidden <select> options. #}
             <input type="text"
                    class="form-control"
                    id="id_volunteers_autocomplete"
@@ -120,7 +119,8 @@
                    autocomplete="off"
                    aria-label="{{ form.volunteers.label }}" />
             <div class="d-flex flex-wrap gap-2 mt-2 mb-1" id="id_volunteers_chips" role="list"></div>
-            {{ form.volunteers }}
+            {# Empty select — options from AJAX only (never dump statewide pool). #}
+            <select name="volunteers" id="id_volunteers" multiple class="d-none" aria-hidden="true"></select>
             {% if form.volunteers.errors %}
               <div class="invalid-feedback d-block">{{ form.volunteers.errors }}</div>
             {% endif %}
@@ -132,9 +132,19 @@
         <div class="card shadow-sm">
           <div class="card-header fw-semibold">{{ form.equipment_items.label }}</div>
           <div class="card-body">
-            {{ form.equipment_items }}
             {% if form.equipment_items.help_text %}
-              <div class="form-text">{{ form.equipment_items.help_text }}</div>
+              <p class="form-text small text-muted mb-2">{{ form.equipment_items.help_text }}</p>
+            {% endif %}
+            <input type="text"
+                   class="form-control"
+                   id="id_equipment_autocomplete"
+                   placeholder="Type to search equipment…"
+                   autocomplete="off"
+                   aria-label="{{ form.equipment_items.label }}" />
+            <div class="d-flex flex-wrap gap-2 mt-2 mb-1" id="id_equipment_chips" role="list"></div>
+            <select name="equipment_items" id="id_equipment_items" multiple class="d-none" aria-hidden="true"></select>
+            {% if form.equipment_items.errors %}
+              <div class="invalid-feedback d-block">{{ form.equipment_items.errors }}</div>
             {% endif %}
           </div>
         </div>
@@ -155,12 +165,14 @@
 {% endblock content %}
 
 {% block inline_javascript %}
+{{ form.selected_volunteer_chips|json_script:"id-volunteers-chips-initial" }}
+{{ form.selected_equipment_chips|json_script:"id-equipment-chips-initial" }}
 <script>
 (function () {
   /*
    * Admin unit change still reloads the page for the owning-unit field.
-   * Volunteer autocomplete and equipment lists are statewide for Admins
-   * (UIC stays on the managed unit tree).
+   * Volunteer / equipment pickers use AJAX so the HTML never embeds the
+   * full statewide inventory (that made Admin create pages very slow).
    */
   var unitSelect = document.getElementById("id_unit");
   if (unitSelect) {
@@ -175,97 +187,134 @@
       return;
     }
     var $ = jQuery;
-    var searchUrl = "{% url 'personnel:volunteer-search' %}";
-    var $select = $("#id_volunteers");
-    var $input = $("#id_volunteers_autocomplete");
-    var $chips = $("#id_volunteers_chips");
-    if (!$select.length || !$input.length) {
-      return;
-    }
 
-    function selectedIds() {
-      var raw = $select.val();
-      if (!raw) {
+    function parseJsonScript(id) {
+      var node = document.getElementById(id);
+      if (!node || !node.textContent) {
         return [];
       }
-      return Array.isArray(raw) ? raw.map(String) : [String(raw)];
-    }
-
-    function renderChips() {
-      $chips.empty();
-      var ids = selectedIds();
-      for (var i = 0; i < ids.length; i++) {
-        var id = ids[i];
-        var opt = $select.find("option").filter(function () {
-          return String($(this).val()) === String(id);
-        });
-        var label = opt.length ? opt.text() : id;
-        var $chip = $('<span class="badge bg-secondary d-inline-flex align-items-center gap-1 py-2 px-2" role="listitem"></span>');
-        $chip.append($("<span></span>").text(label));
-        var $btn = $('<button type="button" class="btn-close btn-close-white ms-1" aria-label="Remove"></button>');
-        (function (pk) {
-          $btn.on("click", function () {
-            $select.find("option").filter(function () {
-              return String($(this).val()) === String(pk);
-            }).remove();
-            renderChips();
-            $input.removeClass("is-invalid");
-          });
-        })(id);
-        $chip.append($btn);
-        $chips.append($chip);
+      try {
+        return JSON.parse(node.textContent);
+      } catch (e) {
+        return [];
       }
     }
 
-    $input.autocomplete({
-      minLength: 1,
-      source: function (request, response) {
-        $.getJSON(searchUrl, { q: request.term })
-          .done(function (data) {
-            var taken = selectedIds();
-            var out = (data.results || []).filter(function (item) {
-              return taken.indexOf(String(item.id)) === -1;
-            });
-            response(
-              $.map(out, function (item) {
-                return { label: item.label, value: item.id };
-              })
-            );
-          })
-          .fail(function () {
-            response([]);
+    function wireChipAutocomplete(opts) {
+      var $select = $(opts.selectId);
+      var $input = $(opts.inputId);
+      var $chips = $(opts.chipsId);
+      if (!$select.length || !$input.length || !$chips.length) {
+        return;
+      }
+
+      function selectedIds() {
+        var raw = $select.val();
+        if (!raw) {
+          return [];
+        }
+        return Array.isArray(raw) ? raw.map(String) : [String(raw)];
+      }
+
+      function renderChips() {
+        $chips.empty();
+        var ids = selectedIds();
+        for (var i = 0; i < ids.length; i++) {
+          var id = ids[i];
+          var opt = $select.find("option").filter(function () {
+            return String($(this).val()) === String(id);
           });
-      },
-      select: function (event, ui) {
-        var idStr = String(ui.item.value);
+          var label = opt.length ? opt.text() : id;
+          var $chip = $('<span class="badge bg-secondary d-inline-flex align-items-center gap-1 py-2 px-2" role="listitem"></span>');
+          $chip.append($("<span></span>").text(label));
+          var $btn = $('<button type="button" class="btn-close btn-close-white ms-1" aria-label="Remove"></button>');
+          (function (pk) {
+            $btn.on("click", function () {
+              $select.find("option").filter(function () {
+                return String($(this).val()) === String(pk);
+              }).remove();
+              renderChips();
+              $input.removeClass("is-invalid");
+            });
+          })(id);
+          $chip.append($btn);
+          $chips.append($chip);
+        }
+      }
+
+      function addOption(label, value) {
+        var idStr = String(value);
         if (selectedIds().indexOf(idStr) !== -1) {
-          $input.val("");
-          return false;
+          return;
         }
         $("<option></option>")
           .attr("value", idStr)
           .prop("selected", true)
-          .text(ui.item.label)
+          .text(label)
           .appendTo($select);
-        $input.val("");
         renderChips();
-        $input.removeClass("is-invalid");
-        return false;
-      },
-      focus: function () {
-        return false;
       }
+
+      var initial = parseJsonScript(opts.initialScriptId);
+      for (var k = 0; k < initial.length; k++) {
+        addOption(initial[k].label, initial[k].value);
+      }
+
+      $input.autocomplete({
+        minLength: 1,
+        source: function (request, response) {
+          $.getJSON(opts.searchUrl, { q: request.term })
+            .done(function (data) {
+              var taken = selectedIds();
+              var out = (data.results || []).filter(function (item) {
+                return taken.indexOf(String(item.id)) === -1;
+              });
+              response(
+                $.map(out, function (item) {
+                  return { label: item.label, value: item.id };
+                })
+              );
+            })
+            .fail(function () {
+              response([]);
+            });
+        },
+        select: function (event, ui) {
+          addOption(ui.item.label, ui.item.value);
+          $input.val("");
+          $input.removeClass("is-invalid");
+          return false;
+        },
+        focus: function () {
+          return false;
+        }
+      });
+
+      return { selectedIds: selectedIds, $input: $input };
+    }
+
+    var volWire = wireChipAutocomplete({
+      selectId: "#id_volunteers",
+      inputId: "#id_volunteers_autocomplete",
+      chipsId: "#id_volunteers_chips",
+      searchUrl: "{% url 'personnel:volunteer-search' %}",
+      initialScriptId: "id-volunteers-chips-initial"
+    });
+    wireChipAutocomplete({
+      selectId: "#id_equipment_items",
+      inputId: "#id_equipment_autocomplete",
+      chipsId: "#id_equipment_chips",
+      searchUrl: "{% url 'personnel:equipment-search' %}",
+      initialScriptId: "id-equipment-chips-initial"
     });
 
     var requireVolunteers = {% if is_edit %}false{% else %}true{% endif %};
     $("#bandobust-duty-form").on("submit", function () {
-      if (requireVolunteers && selectedIds().length === 0) {
-        $input.addClass("is-invalid");
-        $input[0].scrollIntoView({ behavior: "smooth", block: "center" });
+      if (requireVolunteers && volWire && volWire.selectedIds().length === 0) {
+        volWire.$input.addClass("is-invalid");
+        volWire.$input[0].scrollIntoView({ behavior: "smooth", block: "center" });
       }
     });
-
-    renderChips();
   });
 })();
 </script>

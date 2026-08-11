@@ -4,9 +4,17 @@ Foreground process, logs to stdout/stderr, no /var log or PID paths.
 Use instead of prod.py on macOS or when tunneling (e.g. Cloudflare).
 """
 
-import multiprocessing
+# os/sys first: on Darwin we must set the fork-safety env var before anything
+# else in this process can initialize Apple's Objective-C / Foundation runtime.
+# Gunicorn masters fork() workers; if ObjC was already initialized (often via a
+# background thread), macOS aborts the child and Gunicorn misreports it as
+# "Perhaps out of memory?" / SIGKILL. See production_server.md troubleshooting.
 import os
+import sys
 from pathlib import Path
+
+if sys.platform == "darwin":
+    os.environ.setdefault("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES")
 
 # Gunicorn loads this file before the WSGI app. ``config.wsgi`` only does
 # ``setdefault(..., "config.settings.production")``, so a shell or IDE that
@@ -31,11 +39,15 @@ _run_dir = _root / "run"
 _run_dir.mkdir(parents=True, exist_ok=True)
 
 wsgi_app = "config.wsgi:application"
-#workers = multiprocessing.cpu_count() * 2 + 1
-workers = 4
+# Local tunnel / prod-settings runs: keep a fixed count (not cpu_count*2+1 from
+# prod.py) so a laptop does not spawn a huge worker farm. Raise if you need more
+# concurrent request capacity while tunneling.
+workers = 6
 bind = "127.0.0.1:8000"
 accesslog = "-"
 errorlog = "-"
 capture_output = False
 daemon = False
 pidfile = str(_run_dir / "gunicorn.pid")
+# Never set preload_app = True on macOS: it loads the app in the master before
+# fork and makes Objective-C fork-safety crashes much more likely.

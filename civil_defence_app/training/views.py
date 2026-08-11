@@ -7,7 +7,7 @@ TrainingProgrammeUpdateView    — Admin: edit programme details + syllabus on t
 TrainingDetailView             — one programme (objective, eligibility, duration, syllabus).
 TrainingInstanceListView       — batches (scoped for UIC to own unit).
 TrainingInstanceCreateView     — Admin or UIC: new batch + attendance from the website.
-TrainingInstanceUpdateView     — Admin / own-unit UIC: edit batch dates & metadata.
+TrainingInstanceUpdateView     — Admin / own-unit UIC: edit batch dates, metadata & enrolment.
 TrainingInstanceDetailView     — one batch (attendance + photograph carousel).
 TrainingInstancePhotoManageView — Admin / own-unit UIC: upload & delete batch photographs.
 VolunteerSearchView            — JSON for volunteer autocomplete (Admin or UIC).
@@ -24,7 +24,9 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.mixins import UserPassesTestMixin
 from django.db import transaction
 from django.db.models import Count
+from django.db.models import Prefetch
 from django.db.models import Q
+from django.db.models.functions import Lower
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.shortcuts import redirect
@@ -41,6 +43,7 @@ from django.views.generic.edit import UpdateView
 from civil_defence_app.personnel.volunteer_scope import (
     can_search_volunteers_for_selection,
 )
+from civil_defence_app.personnel.volunteer_scope import assignment_volunteer_name_order
 from civil_defence_app.personnel.volunteer_scope import is_volunteer_selection_admin
 from civil_defence_app.personnel.volunteer_scope import search_active_volunteers
 
@@ -52,6 +55,7 @@ from .forms import TrainingSyllabusItemFormSet
 from .forms import syllabus_row_is_blank
 from .models import Training
 from .models import TrainingAttendance
+from .models import TrainingSoiAttendance
 from .models import TrainingInstance
 from .models import TrainingInstancePhoto
 from .models import TrainingType
@@ -338,9 +342,23 @@ class TrainingInstanceCreateView(LoginRequiredMixin, UserPassesTestMixin, FormVi
                     for v in volunteers
                 ],
             )
+            # Optional SOI attendees — same batch, separate through-table.
+            sois = form.cleaned_data.get("sois") or []
+            if sois:
+                TrainingSoiAttendance.objects.bulk_create(
+                    [
+                        TrainingSoiAttendance(
+                            soi=s,
+                            training_instance=instance,
+                            enrolled_by=self.request.user,
+                        )
+                        for s in sois
+                    ],
+                )
+        soi_bit = f" and {len(sois)} SOI(s)" if sois else ""
         messages.success(
             self.request,
-            f"Training batch created with {len(volunteers)} volunteer(s) enrolled.",
+            f"Training batch created with {len(volunteers)} volunteer(s){soi_bit} enrolled.",
         )
         return redirect("training:instance-detail", pk=instance.pk)
 
@@ -385,11 +403,26 @@ class TrainingInstanceDetailView(LoginRequiredMixin, DetailView):
 
     def get_queryset(self):
         # Prefetch attendance (+ enrolled_by for audit column) and photographs.
+        # Volunteer rows are ordered A–Z by name so the attendance table matches
+        # other volunteer lists (personnel / incident / bandobust). SOI rows use
+        # the same rule for consistency on the same page.
         return (
             TrainingInstance.objects.select_related("training", "unit")
             .prefetch_related(
-                "attendances__volunteer",
-                "attendances__enrolled_by",
+                Prefetch(
+                    "attendances",
+                    queryset=TrainingAttendance.objects.select_related(
+                        "volunteer",
+                        "enrolled_by",
+                    ).order_by(*assignment_volunteer_name_order()),
+                ),
+                Prefetch(
+                    "soi_attendances",
+                    queryset=TrainingSoiAttendance.objects.select_related(
+                        "soi",
+                        "enrolled_by",
+                    ).order_by(Lower("soi__name")),
+                ),
                 "photos",
             )
         )
@@ -413,9 +446,8 @@ class TrainingInstanceDetailView(LoginRequiredMixin, DetailView):
 
 class TrainingInstanceUpdateView(LoginRequiredMixin, UserPassesTestMixin, UpdateView):
     """
-    Edit batch metadata (especially start/end dates for Training days wages).
-
-    Does not alter attendance lists — only fields on TrainingInstance.
+    Edit batch metadata (especially start/end dates for Training days wages)
+    and add/remove enrolled volunteers / SOIs with the same chip UI as create.
     """
 
     model = TrainingInstance
@@ -449,13 +481,31 @@ class TrainingInstanceUpdateView(LoginRequiredMixin, UserPassesTestMixin, Update
         )
 
     def form_valid(self, form):
-        response = super().form_valid(form)
-        messages.success(
-            self.request,
-            "Training batch updated. Dated batches now count toward "
-            "Training days on each enrolled volunteer's service log.",
-        )
-        return response
+        # Save metadata and sync attendance in one transaction so a failed
+        # attendance write cannot leave dates updated without enrolment changes.
+        with transaction.atomic():
+            self.object = form.save()
+            vols_added, vols_removed, sois_added, sois_removed = form.sync_attendance(
+                enrolled_by=self.request.user,
+            )
+
+        # Build a short summary so editors see that enrolment changed, not only dates.
+        bits = ["Training batch updated."]
+        if vols_added or vols_removed:
+            bits.append(
+                f"Volunteers: +{vols_added} / −{vols_removed}.",
+            )
+        if sois_added or sois_removed:
+            bits.append(
+                f"SOIs: +{sois_added} / −{sois_removed}.",
+            )
+        if not (vols_added or vols_removed or sois_added or sois_removed):
+            bits.append(
+                "Dated batches count toward Training days on each enrolled "
+                "volunteer's service log.",
+            )
+        messages.success(self.request, " ".join(bits))
+        return redirect(self.get_success_url())
 
 
 class TrainingInstancePhotoManageView(LoginRequiredMixin, UserPassesTestMixin, View):

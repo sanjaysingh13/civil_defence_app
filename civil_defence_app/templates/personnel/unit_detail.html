@@ -4,7 +4,7 @@ unit_detail.html — Detail card for a single Civil Defence unit.
 
 Context variables from UnitDetailView:
   object     — the Unit instance (also accessible as "unit" via template context)
-  volunteers — QuerySet of active volunteers in this unit, ordered by serial_no
+  volunteers — QuerySet of active volunteers in this unit, ordered by name
 {% endcomment %}
 
 {% block title %}{{ object.name }} — Civil Defence{% endblock title %}

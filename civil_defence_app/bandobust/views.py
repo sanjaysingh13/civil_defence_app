@@ -11,6 +11,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.mixins import UserPassesTestMixin
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
 from django.shortcuts import redirect
 from django.shortcuts import render
@@ -21,6 +22,8 @@ from django.views.generic import ListView
 from django.views.generic import View
 
 from civil_defence_app.equipment.models import BandobustEquipment
+from civil_defence_app.personnel.volunteer_scope import assignment_volunteer_name_order
+from civil_defence_app.personnel.volunteer_scope import is_volunteer_selection_admin
 
 from .forms import BandobustDutyForm
 from .models import BandobustAssignment
@@ -92,12 +95,19 @@ class BandobustDetailView(LoginRequiredMixin, DetailView):
     context_object_name = "duty"
 
     def get_queryset(self):
+        # Prefetch assignments ordered by volunteer name so the detail table is
+        # alphabetical (Meta.ordering on BandobustAssignment is by assigned_at).
         return BandobustDuty.objects.select_related(
             "unit",
             "created_by",
         ).prefetch_related(
-            "assignments__volunteer",
-            "assignments__assigned_by",
+            Prefetch(
+                "assignments",
+                queryset=BandobustAssignment.objects.select_related(
+                    "volunteer",
+                    "assigned_by",
+                ).order_by(*assignment_volunteer_name_order()),
+            ),
             "equipment_allocations__equipment",
         )
 
@@ -135,12 +145,13 @@ class BandobustCreateView(BandobustCreateRequiredMixin, LoginRequiredMixin, View
         return Unit.objects.filter(pk=raw_unit_id).first()
 
     def _get_form(self, data=None):
-        # Admin: statewide volunteers; UIC: managed tree of selected/owning unit.
+        # Admin / CCDTI UIC: statewide resources; other UIC: managed tree.
+        # Owning-unit picker remains Admin-only.
         return BandobustDutyForm(
             data=data,
             unit=self._selected_unit(data),
             allow_unit_selection=is_bandobust_admin(self.request.user),
-            statewide_resources=is_bandobust_admin(self.request.user),
+            statewide_resources=is_volunteer_selection_admin(self.request.user),
             is_edit=False,
         )
 
@@ -237,7 +248,7 @@ class BandobustEditView(LoginRequiredMixin, View):
             instance=self.duty,
             unit=self.duty.unit,
             allow_unit_selection=False,
-            statewide_resources=is_bandobust_admin(self.request.user),
+            statewide_resources=is_volunteer_selection_admin(self.request.user),
             is_edit=True,
             exclude_volunteer_ids=assigned_vol_ids,
             exclude_equipment_ids=allocated_eq_ids,

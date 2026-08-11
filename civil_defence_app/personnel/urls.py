@@ -35,6 +35,21 @@ urlpatterns = [
         views.VolunteerSearchView.as_view(),
         name="volunteer-search",
     ),
+    path(
+        "api/equipment/search/",
+        views.EquipmentSearchView.as_view(),
+        name="equipment-search",
+    ),
+    path(
+        "api/vehicles/search/",
+        views.VehicleSearchView.as_view(),
+        name="vehicle-search",
+    ),
+    path(
+        "api/sois/search/",
+        views.SoiSearchView.as_view(),
+        name="soi-search",
+    ),
     # GET /personnel/volunteers/<pk>/  → detail of one volunteer
     path(
         "volunteers/<int:pk>/",
@@ -51,6 +66,11 @@ urlpatterns = [
         views.VolunteerReinstateView.as_view(),
         name="volunteer-reinstate",
     ),
+    # ── SOIs (Staff-officer Cum Instructor) ───────────────────────────────────
+    path("sois/", views.SoiListView.as_view(), name="soi-list"),
+    path("sois/new/", views.SoiCreateView.as_view(), name="soi-create"),
+    path("sois/<int:pk>/", views.SoiDetailView.as_view(), name="soi-detail"),
+    path("sois/<int:pk>/edit/", views.SoiUpdateView.as_view(), name="soi-update"),
     # Monthly office duty CSV (Admin + UIC with unit)
     path(
         "office-duty/",

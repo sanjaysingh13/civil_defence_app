@@ -26,6 +26,7 @@ from django.urls import reverse
 
 from .forms import UnitHierarchyForm
 from .models import OfficeDutyMonthSubmission
+from .models import Soi
 from .models import Unit
 from .models import Volunteer
 from .models import VolunteerOfficeDutyMonth
@@ -257,6 +258,7 @@ class VolunteerAdmin(admin.ModelAdmin):
                     "blood_group",
                     "dob",
                     "date_60",
+                    "avatar",
                 ),
             },
         ),
@@ -296,6 +298,69 @@ class VolunteerAdmin(admin.ModelAdmin):
                     "exceptional_performance",
                     "documents_ref",
                 ),
+            },
+        ),
+        (
+            "Timestamps",
+            {
+                "fields": ("created_at", "updated_at"),
+                "classes": ("collapse",),
+            },
+        ),
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SOI ADMIN
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+@admin.register(Soi)
+class SoiAdmin(admin.ModelAdmin):
+    """
+    Admin config for Staff-officer Cum Instructor (permanent staff).
+
+    Autocomplete on unit and linked user keeps the change form usable when
+    there are many Units / User accounts in the database.
+    """
+
+    list_display = (
+        "name",
+        "unit",
+        "gender",
+        "blood_group",
+        "hrms_number",
+        "is_active",
+        "user",
+    )
+    list_filter = ("unit", "gender", "blood_group", "is_active")
+    search_fields = ("name", "aadhar_no", "hrms_number")
+    readonly_fields = ("created_at", "updated_at")
+    autocomplete_fields = ("unit", "user")
+    fieldsets = (
+        (
+            "Organisational",
+            {
+                "fields": ("unit", "is_active", "user"),
+            },
+        ),
+        (
+            "Personal Information",
+            {
+                "fields": (
+                    "name",
+                    "gender",
+                    "dob",
+                    "blood_group",
+                    "address",
+                    "avatar",
+                ),
+            },
+        ),
+        (
+            "Government IDs",
+            {
+                "fields": ("aadhar_no", "hrms_number"),
             },
         ),
         (

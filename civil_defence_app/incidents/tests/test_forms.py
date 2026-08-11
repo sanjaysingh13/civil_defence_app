@@ -23,6 +23,7 @@ from civil_defence_app.incidents.models import IncidentStatus
 
 from .factories import EquipmentFactory
 from .factories import IncidentFactory
+from .factories import SoiFactory
 from .factories import UnitFactory
 from .factories import VehicleFactory
 from .factories import VolunteerFactory
@@ -384,3 +385,75 @@ class TestIncidentEditForm:
         form = IncidentEditForm(data=data, instance=incident, incident=incident, unit=unit)
         assert not form.is_valid()
         assert "__all__" in form.errors
+
+
+class TestIncidentSoiDispatch:
+    """SOI multi-select on dispatch: optional, same Admin/UIC scoping as volunteers."""
+
+    def test_sois_optional_when_volunteers_present(self):
+        unit = UnitFactory.create()
+        volunteer = VolunteerFactory.create(unit=unit)
+        SoiFactory.create(unit=unit)
+        data = {
+            "title": "Flood with volunteers only",
+            "incident_type": "FLOOD",
+            "assignment_volunteer": [str(volunteer.pk)],
+            "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+        }
+        form = IncidentDispatchForm(data=data, unit=unit)
+        assert form.is_valid(), form.errors
+        assert form.cleaned_data["dispatch_soi_assignments"] == []
+
+    def test_uic_cannot_assign_foreign_soi(self):
+        unit_a = UnitFactory.create()
+        unit_b = UnitFactory.create()
+        volunteer = VolunteerFactory.create(unit=unit_a)
+        foreign_soi = SoiFactory.create(unit=unit_b)
+        data = {
+            "title": "Foreign SOI attempt",
+            "incident_type": "FLOOD",
+            "assignment_volunteer": [str(volunteer.pk)],
+            "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+            "assignment_soi": [str(foreign_soi.pk)],
+        }
+        form = IncidentDispatchForm(data=data, unit=unit_a)
+        assert not form.is_valid()
+        assert "__all__" in form.errors
+
+    def test_parent_uic_may_assign_child_soi(self):
+        hq = UnitFactory.create(name="SOI Dispatch HQ")
+        child = UnitFactory.create(name="SOI Dispatch Child", parent=hq)
+        volunteer = VolunteerFactory.create(unit=hq)
+        child_soi = SoiFactory.create(unit=child, name="Child Commander")
+        data = {
+            "title": "Multi-unit SOI",
+            "incident_type": "FLOOD",
+            "assignment_volunteer": [str(volunteer.pk)],
+            "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+            "assignment_soi": [str(child_soi.pk)],
+        }
+        form = IncidentDispatchForm(data=data, unit=hq)
+        assert form.is_valid(), form.errors
+        assert form.cleaned_data["dispatch_soi_assignments"] == [child_soi]
+
+    def test_admin_statewide_may_assign_any_soi(self):
+        owning = UnitFactory.create()
+        other = UnitFactory.create()
+        volunteer = VolunteerFactory.create(unit=owning)
+        remote_soi = SoiFactory.create(unit=other, name="Remote SOI")
+        data = {
+            "title": "Admin SOI dispatch",
+            "incident_type": "FLOOD",
+            "unit": owning.pk,
+            "assignment_volunteer": [str(volunteer.pk)],
+            "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+            "assignment_soi": [str(remote_soi.pk)],
+        }
+        form = IncidentDispatchForm(
+            data=data,
+            unit=owning,
+            allow_unit_selection=True,
+            statewide_resources=True,
+        )
+        assert form.is_valid(), form.errors
+        assert form.cleaned_data["dispatch_soi_assignments"] == [remote_soi]

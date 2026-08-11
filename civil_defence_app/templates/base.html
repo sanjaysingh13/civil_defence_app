@@ -88,6 +88,11 @@
                   <a class="nav-link {% if request.resolver_match and request.resolver_match.url_name == 'about' %}active{% endif %}"
                      href="{% url 'about' %}">Workflow</a>
                 </li>
+                {# Public Showcase — no login required; visible to everyone. #}
+                <li class="nav-item">
+                  <a class="nav-link {% if request.resolver_match and request.resolver_match.url_name == 'showcase-latest' or request.resolver_match and request.resolver_match.url_name == 'showcase-detail' %}active{% endif %}"
+                     href="{% url 'incidents:showcase-latest' %}">Showcase</a>
+                </li>
                 {% if request.user.is_authenticated %}
                   {% if request.user.is_superuser or request.user.is_admin_role %}
                     <li class="nav-item dropdown">
@@ -102,6 +107,9 @@
                         </li>
                         <li>
                           <a class="dropdown-item" href="{% url 'personnel:volunteer-list' %}">Volunteers</a>
+                        </li>
+                        <li>
+                          <a class="dropdown-item" href="{% url 'personnel:soi-list' %}">SOIs</a>
                         </li>
                         <li>
                           <hr class="dropdown-divider" />
@@ -335,6 +343,9 @@
                         </li>
                         <li>
                           <a class="dropdown-item" href="{% url 'personnel:volunteer-list' %}">Volunteers</a>
+                        </li>
+                        <li>
+                          <a class="dropdown-item" href="{% url 'personnel:soi-list' %}">SOIs</a>
                         </li>
                         <li>
                           <hr class="dropdown-divider" />

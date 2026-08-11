@@ -13,6 +13,9 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.mixins import UserPassesTestMixin
 from django.core.exceptions import PermissionDenied
+from django.db.models import Prefetch
+from django.db.models import Q
+from django.db.models.functions import Lower
 from django.shortcuts import get_object_or_404
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -22,11 +25,15 @@ from django.views.generic import CreateView
 from django.views.generic import DeleteView
 from django.views.generic import DetailView
 from django.views.generic import ListView
+from django.views.generic import TemplateView
 from django.views.generic import UpdateView
 from django.views.generic import View
 
 from civil_defence_app.equipment.models import IncidentEquipment
 from civil_defence_app.fleet.models import IncidentVehicle
+from civil_defence_app.personnel.volunteer_scope import assignment_volunteer_name_order
+from civil_defence_app.personnel.volunteer_scope import is_volunteer_selection_admin
+from civil_defence_app.personnel.volunteer_scope import volunteer_name_order
 
 from .forms import IncidentDispatchForm
 from .forms import IncidentEditForm
@@ -37,8 +44,11 @@ from .models import Incident
 from .models import IncidentAssignment
 from .models import IncidentLog
 from .models import IncidentMedia
+from .models import IncidentSoiAssignment
 from .models import IncidentStatus
 from .models import IncidentType
+from .models import Showcase
+from .models import ShowcaseSpecialMention
 from .permissions import can_change_incident
 from .permissions import can_change_incident_log
 from .permissions import can_create_incident
@@ -175,8 +185,23 @@ class IncidentDetailView(LoginRequiredMixin, DetailView):
     template_name = "incidents/incident_detail.html"
 
     def get_queryset(self):
+        # Prefetch assignments ordered by volunteer name so the deployed-personnel
+        # table is alphabetical (IncidentAssignment Meta.ordering is by time).
         return Incident.objects.select_related("unit", "reported_by").prefetch_related(
-            "assignments__volunteer",
+            Prefetch(
+                "assignments",
+                queryset=IncidentAssignment.objects.select_related(
+                    "volunteer",
+                    "assigned_by",
+                ).order_by(*assignment_volunteer_name_order()),
+            ),
+            Prefetch(
+                "soi_assignments",
+                queryset=IncidentSoiAssignment.objects.select_related(
+                    "soi",
+                    "assigned_by",
+                ).order_by(Lower("soi__name")),
+            ),
             "equipment_allocations__equipment",
             "vehicle_allocations__vehicle",
             "log_entries__entered_by",
@@ -261,12 +286,13 @@ class IncidentDispatchView(IncidentCreateRequiredMixin, LoginRequiredMixin, View
         Helper that builds the form with the current user's unit injected.
         Called from both get() and post() to avoid repeating the kwarg.
         """
-        # Admin may pick volunteers statewide; UIC stays on the managed tree.
+        # Admin / CCDTI UIC may pick resources statewide; other UICs stay on
+        # their managed unit tree. Owning-unit picker remains Admin-only.
         return IncidentDispatchForm(
             data=data,
             unit=self._selected_unit(data),
             allow_unit_selection=is_incident_admin(self.request.user),
-            statewide_resources=is_incident_admin(self.request.user),
+            statewide_resources=is_volunteer_selection_admin(self.request.user),
         )
 
     def get(self, request, *args, **kwargs):
@@ -331,6 +357,14 @@ class IncidentDispatchView(IncidentCreateRequiredMixin, LoginRequiredMixin, View
                     assigned_by=request.user,
                 )
 
+            # 2b. Optional SOI command-level assignments (0+).
+            for soi in form.cleaned_data.get("dispatch_soi_assignments", []):
+                IncidentSoiAssignment.objects.create(
+                    incident=incident,
+                    soi=soi,
+                    assigned_by=request.user,
+                )
+
             # 3. Create IncidentEquipment rows (optional field — may be empty).
             for equipment in form.cleaned_data.get("equipment_items", []):
                 IncidentEquipment.objects.create(
@@ -376,8 +410,21 @@ class IncidentEditView(LoginRequiredMixin, View):
     template_name = "incidents/incident_dispatch.html"
 
     def _incident_queryset(self):
+        # Same A–Z volunteer (and SOI) order as IncidentDetailView so edit
+        # screens that list current assignees stay consistent with detail.
         return Incident.objects.select_related("unit").prefetch_related(
-            "assignments__volunteer",
+            Prefetch(
+                "assignments",
+                queryset=IncidentAssignment.objects.select_related(
+                    "volunteer",
+                ).order_by(*assignment_volunteer_name_order()),
+            ),
+            Prefetch(
+                "soi_assignments",
+                queryset=IncidentSoiAssignment.objects.select_related(
+                    "soi",
+                ).order_by(Lower("soi__name")),
+            ),
             "equipment_allocations__equipment",
             "vehicle_allocations__vehicle",
         )
@@ -395,7 +442,7 @@ class IncidentEditView(LoginRequiredMixin, View):
             instance=incident,
             incident=incident,
             unit=incident.unit,
-            statewide_resources=is_incident_admin(self.request.user),
+            statewide_resources=is_volunteer_selection_admin(self.request.user),
         )
 
     def get(self, request, pk, *args, **kwargs):
@@ -437,6 +484,13 @@ class IncidentEditView(LoginRequiredMixin, View):
                     incident=incident,
                     volunteer=volunteer,
                     role=role,
+                    assigned_by=request.user,
+                )
+
+            for soi in form.cleaned_data.get("dispatch_soi_assignments", []):
+                IncidentSoiAssignment.objects.create(
+                    incident=incident,
+                    soi=soi,
                     assigned_by=request.user,
                 )
 
@@ -719,3 +773,143 @@ class IncidentAssignmentDeleteView(LoginRequiredMixin, View):
             f"Removed {volunteer_name} from the incident dispatch list.",
         )
         return redirect("incidents:incident-detail", pk=incident_pk)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PUBLIC SHOWCASE
+#
+# No LoginRequiredMixin — citizens may view without an account. CRUD lives in
+# Django admin only. Ordering uses (published_at, pk) so "latest" and the
+# older/newer arrows stay deterministic when two rows share a timestamp.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _showcase_queryset():
+    """
+    Build the base queryset for public Showcase pages.
+
+    ``select_related`` / ``prefetch_related`` cut N+1 queries for the carousel
+    (Incident media) and special-mention portraits (Volunteer / SOI avatars).
+    Mentions are ordered by ``sort_order`` so the template can iterate as-is.
+    """
+    # Prefetch is a Django helper that runs a second query for related objects
+    # and attaches them to each Showcase in memory — avoiding one SQL query
+    # per Showcase when the template loops over special_mentions.
+    mentions_qs = ShowcaseSpecialMention.objects.select_related(
+        "volunteer",
+        "soi",
+    ).order_by("sort_order", "pk")
+    return (
+        Showcase.published_queryset()
+        .select_related("incident")
+        .prefetch_related(
+            "incident__media_files",
+            Prefetch("special_mentions", queryset=mentions_qs),
+        )
+    )
+
+
+def _showcase_neighbors(showcase: Showcase):
+    """
+    Return ``(older, newer)`` published Showcases adjacent in time.
+
+    "Older" means earlier ``published_at`` (or same time with smaller pk) —
+    the arrow that steps *back* in the archive. "Newer" is the opposite
+    direction toward the featured latest entry.
+    """
+    # Base set of published rows excluding the current Showcase itself.
+    qs = Showcase.published_queryset().exclude(pk=showcase.pk)
+    published_at = showcase.published_at
+
+    # Older: published before this one, or same instant with a smaller pk.
+    # Order descending so the first hit is the closest older neighbor.
+    older = (
+        qs.filter(
+            Q(published_at__lt=published_at)
+            | Q(published_at=published_at, pk__lt=showcase.pk),
+        )
+        .order_by("-published_at", "-pk")
+        .first()
+    )
+
+    # Newer: published after this one, or same instant with a larger pk.
+    # Order ascending so the first hit is the closest newer neighbor.
+    newer = (
+        qs.filter(
+            Q(published_at__gt=published_at)
+            | Q(published_at=published_at, pk__gt=showcase.pk),
+        )
+        .order_by("published_at", "pk")
+        .first()
+    )
+    return older, newer
+
+
+class ShowcaseLatestView(TemplateView):
+    """
+    Public entry point: show the newest published Showcase, or an empty state.
+
+    Using TemplateView (instead of DetailView) lets us render a friendly empty
+    page when no Showcase has been published yet, without raising Http404.
+    """
+
+    template_name = "incidents/showcase_detail.html"
+
+    def get_context_data(self, **kwargs):
+        """
+        Attach the latest Showcase (if any) plus older/newer neighbor links.
+
+        ``get_context_data`` is Django's hook for adding template variables on
+        class-based views that inherit from ContextMixin / TemplateView.
+        """
+        context = super().get_context_data(**kwargs)
+        # First() after Meta ordering (-published_at, -pk) is the featured one.
+        showcase = _showcase_queryset().first()
+        context["showcase"] = showcase
+        context["is_latest"] = True
+        if showcase is None:
+            # Empty state: template shows a message; hide navigation arrows.
+            context["older_showcase"] = None
+            context["newer_showcase"] = None
+            context["media_list"] = []
+            context["mentions"] = []
+            return context
+
+        older, newer = _showcase_neighbors(showcase)
+        context["older_showcase"] = older
+        context["newer_showcase"] = newer
+        # Prefetch means .all() hits the cache, not a new query per access.
+        context["media_list"] = list(showcase.incident.media_files.all())
+        context["mentions"] = list(showcase.special_mentions.all())
+        return context
+
+
+class ShowcaseDetailView(DetailView):
+    """
+    Public page for one published Showcase, addressed by primary key.
+
+    Unpublished (or missing) rows raise Http404 via get_queryset() so citizens
+    cannot peek at drafts by guessing URLs.
+    """
+
+    model = Showcase
+    template_name = "incidents/showcase_detail.html"
+    context_object_name = "showcase"
+
+    def get_queryset(self):
+        """Restrict DetailView lookup to published Showcases with media prefetch."""
+        return _showcase_queryset()
+
+    def get_context_data(self, **kwargs):
+        """Add carousel media, mentions, and time-step neighbors for the arrows."""
+        context = super().get_context_data(**kwargs)
+        showcase = self.object
+        older, newer = _showcase_neighbors(showcase)
+        # Compare against the absolute latest so the template can label the page.
+        latest = Showcase.published_queryset().values_list("pk", flat=True).first()
+        context["is_latest"] = latest == showcase.pk
+        context["older_showcase"] = older
+        context["newer_showcase"] = newer
+        context["media_list"] = list(showcase.incident.media_files.all())
+        context["mentions"] = list(showcase.special_mentions.all())
+        return context

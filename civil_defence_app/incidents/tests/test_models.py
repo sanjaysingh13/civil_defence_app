@@ -3,8 +3,8 @@ Tests for incidents/models.py
 
 What we verify:
   - generate_incident_number() returns the correct UNIT-YEAR-NNN format.
-  - Serial numbers increment correctly when multiple incidents exist for the
-    same unit and year.
+  - Serial numbers increment from the *highest* existing suffix (not row count),
+    so gaps from deleted incidents do not cause UniqueViolation.
   - The Incident.save() override auto-populates incident_number on first save.
   - Saving an already-numbered incident leaves the number unchanged (idempotent).
   - __str__() includes the incident number.
@@ -21,7 +21,6 @@ from civil_defence_app.incidents.models import Incident
 from civil_defence_app.incidents.models import IncidentStatus
 
 from .factories import IncidentFactory
-from .factories import UICUserFactory
 from .factories import UnitFactory
 
 pytestmark = pytest.mark.django_db
@@ -32,8 +31,8 @@ class TestGenerateIncidentNumber:
     Unit tests for Incident.generate_incident_number() classmethod.
 
     This classmethod builds the next serial number for a given unit + year
-    by counting how many incidents already have a number starting with the
-    same prefix (e.g. "ALIPURDUAR-2026-").
+    by reading the maximum numeric suffix among numbers that share the same
+    prefix (e.g. "ALIPURDUAR-2026-"), then adding one.
     """
 
     def test_first_incident_gets_001(self):
@@ -41,7 +40,9 @@ class TestGenerateIncidentNumber:
         When no prior incidents exist for a unit+year, the first call must
         return serial 001 — i.e. the format is SLUG-YEAR-001.
         """
+        # Create an empty unit with no incidents yet.
         unit = UnitFactory.create()
+        # Ask the generator for the next number with no prior rows.
         number = Incident.generate_incident_number(unit)
         year = timezone.now().year
         assert number == f"{unit.slug.upper()}-{year}-001"
@@ -52,11 +53,27 @@ class TestGenerateIncidentNumber:
         serial by 1.  After 2 incidents the next call returns 003.
         """
         unit = UnitFactory.create()
+        # Two real rows so max suffix becomes 002.
         IncidentFactory.create(unit=unit)
         IncidentFactory.create(unit=unit)
         number = Incident.generate_incident_number(unit)
         year = timezone.now().year
         assert number == f"{unit.slug.upper()}-{year}-003"
+
+    def test_skips_ahead_past_gaps_from_deleted_incidents(self):
+        """
+        If a middle serial was deleted, count()+1 would collide with a still-
+        existing higher number.  max(suffix)+1 must skip past that gap.
+        """
+        unit = UnitFactory.create(name="MALDA", slug="malda")
+        year = timezone.now().year
+        # Seed 001 and 017 only — simulating a deleted 002..016 range that
+        # leaves count=2 but max serial=17 (the production failure mode).
+        IncidentFactory.create(unit=unit, incident_number=f"MALDA-{year}-001")
+        IncidentFactory.create(unit=unit, incident_number=f"MALDA-{year}-017")
+
+        number = Incident.generate_incident_number(unit)
+        assert number == f"MALDA-{year}-018"
 
     def test_different_units_are_independent(self):
         """
@@ -95,7 +112,7 @@ class TestGenerateIncidentNumber:
 class TestIncidentSave:
     """
     Integration tests for Incident.save() — the override that auto-populates
-    incident_number the first time a new incident is written to the database.
+    incident_number the first time a new Incident is written to the database.
     """
 
     def test_incident_number_auto_generated_on_create(self):
@@ -143,6 +160,20 @@ class TestIncidentSave:
         year = timezone.now().year
         assert first.incident_number == f"{unit.slug.upper()}-{year}-001"
         assert second.incident_number == f"{unit.slug.upper()}-{year}-002"
+
+    def test_save_after_gap_does_not_collide(self):
+        """
+        Creating a new incident when a higher serial already exists (gap in
+        the sequence) must succeed and receive max+1, not UniqueViolation.
+        """
+        unit = UnitFactory.create(name="MALDA", slug="malda")
+        year = timezone.now().year
+        IncidentFactory.create(unit=unit, incident_number=f"MALDA-{year}-001")
+        IncidentFactory.create(unit=unit, incident_number=f"MALDA-{year}-017")
+
+        # Factory leaves incident_number blank so save() allocates the next one.
+        created = IncidentFactory.create(unit=unit)
+        assert created.incident_number == f"MALDA-{year}-018"
 
 
 class TestIncidentStr:

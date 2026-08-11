@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+
+{% block title %}SOIs — Civil Defence{% endblock title %}
+
+{% block content %}
+{#
+  SOI list page: searchable table of Staff-officer Cum Instructors in the
+  caller's unit scope (Admin = statewide, UIC = managed tree).
+#}
+<div class="container-fluid py-4">
+
+  <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+    <div>
+      <h2 class="mb-0 fw-bold">SOIs (Staff-officer Cum Instructor)</h2>
+      <small class="text-muted">
+        {% if q or selected_unit or selected_gender %}
+          {{ total_count }} matching record{{ total_count|pluralize }}
+          &nbsp;<a href="{% url 'personnel:soi-list' %}" class="text-muted small">Clear filters</a>
+        {% else %}
+          {{ total_count }} total active SOI{{ total_count|pluralize }}
+        {% endif %}
+      </small>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      {% if can_manage %}
+        <a href="{% url 'personnel:soi-create' %}" class="btn btn-sm btn-primary">+ Add SOI</a>
+      {% endif %}
+      <nav aria-label="breadcrumb">
+        <ol class="breadcrumb mb-0">
+          <li class="breadcrumb-item"><a href="{% url 'home' %}">Home</a></li>
+          <li class="breadcrumb-item active">SOIs</li>
+        </ol>
+      </nav>
+    </div>
+  </div>
+
+  <div class="card shadow-sm mb-3">
+    <div class="card-body py-2">
+      <form method="get" class="row g-2 align-items-end">
+        <div class="col-12 col-md-4">
+          <label for="q" class="form-label form-label-sm mb-1 fw-semibold">Search name</label>
+          <input type="text" id="q" name="q" value="{{ q }}"
+                 class="form-control form-control-sm"
+                 placeholder="Type name…">
+        </div>
+        <div class="col-6 col-md-3">
+          <label for="unit" class="form-label form-label-sm mb-1 fw-semibold">Unit</label>
+          <select id="unit" name="unit" class="form-select form-select-sm">
+            <option value="">All Units</option>
+            {% for unit in units %}
+              <option value="{{ unit.pk }}" {% if selected_unit == unit.pk|stringformat:"d" %}selected{% endif %}>
+                {{ unit.name }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-6 col-md-2">
+          <label for="gender" class="form-label form-label-sm mb-1 fw-semibold">Gender</label>
+          <select id="gender" name="gender" class="form-select form-select-sm">
+            <option value="">All</option>
+            <option value="M" {% if selected_gender == "M" %}selected{% endif %}>Male</option>
+            <option value="F" {% if selected_gender == "F" %}selected{% endif %}>Female</option>
+            <option value="O" {% if selected_gender == "O" %}selected{% endif %}>Other</option>
+          </select>
+        </div>
+        <div class="col-12 col-md-3 d-flex gap-2">
+          <button type="submit" class="btn btn-sm btn-primary">Filter</button>
+          <a href="{% url 'personnel:soi-list' %}" class="btn btn-sm btn-outline-secondary">Clear</a>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card shadow-sm">
+    <div class="card-body p-0">
+      <div class="table-responsive">
+        <table class="table table-striped table-hover table-bordered mb-0 align-middle small">
+          <thead class="table-dark">
+            <tr>
+              <th class="text-center" style="width:50px">#</th>
+              <th>Name</th>
+              <th>Unit</th>
+              <th>Gender</th>
+              <th>Blood Group</th>
+              <th>HRMS No.</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for soi in sois %}
+              <tr>
+                <td class="text-center text-muted">{{ forloop.counter0|add:page_obj.start_index }}</td>
+                <td class="fw-semibold">
+                  <a href="{% url 'personnel:soi-detail' soi.pk %}">{{ soi.name }}</a>
+                </td>
+                <td>{{ soi.unit.name }}</td>
+                <td>{{ soi.get_gender_display }}</td>
+                <td>{{ soi.get_blood_group_display }}</td>
+                <td>{{ soi.hrms_number|default:"—" }}</td>
+                <td class="text-end">
+                  <a href="{% url 'personnel:soi-detail' soi.pk %}" class="btn btn-sm btn-outline-primary">View</a>
+                </td>
+              </tr>
+            {% empty %}
+              <tr>
+                <td colspan="7" class="text-center text-muted py-4">No SOIs found.</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  {% if page_obj.has_other_pages %}
+    <nav class="mt-3" aria-label="SOI list pagination">
+      <ul class="pagination pagination-sm justify-content-center">
+        {% if page_obj.has_previous %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.previous_page_number }}&q={{ q }}&unit={{ selected_unit }}&gender={{ selected_gender }}">Previous</a>
+          </li>
+        {% endif %}
+        <li class="page-item disabled">
+          <span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+        </li>
+        {% if page_obj.has_next %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.next_page_number }}&q={{ q }}&unit={{ selected_unit }}&gender={{ selected_gender }}">Next</a>
+          </li>
+        {% endif %}
+      </ul>
+    </nav>
+  {% endif %}
+
+</div>
+{% endblock content %}

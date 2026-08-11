@@ -26,6 +26,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import EmailMessage
 from django.db.models import Count
 from django.db.models import Q
+from django.db.models.functions import Lower
 from django.http import HttpResponse
 from django.http import HttpResponseBadRequest
 from django.http import JsonResponse
@@ -34,9 +35,11 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
 from django.views import View
+from django.views.generic import CreateView
 from django.views.generic import DetailView
 from django.views.generic import ListView
 from django.views.generic import TemplateView
+from django.views.generic import UpdateView
 
 from civil_defence_app.users.models import UserRole
 
@@ -44,8 +47,10 @@ from .forms import OfficeDutyEmailUICForm
 from .forms import OfficeDutyMonthlySelectorForm
 from .forms import OfficeDutyMonthlyStatusFilterForm
 from .forms import OfficeDutyMonthlyUploadForm
+from .forms import SoiForm
 from .forms import VolunteerDeRosterForm
 from .models import OfficeDutyMonthSubmission
+from .models import Soi
 from .models import Unit
 from .models import Volunteer
 from .office_duty_csv import apply_office_duty_csv_upload
@@ -53,11 +58,17 @@ from .office_duty_csv import build_office_duty_template_csv_bytes
 from .permissions import can_access_office_duty_csv_workflow
 from .permissions import can_create_office_duty
 from .permissions import is_personnel_admin
+from .resource_scope import search_available_vehicles
+from .resource_scope import search_functional_equipment
 from .service_log import build_service_log_rows
 from .service_log import build_year_summary
+from .soi_scope import active_sois_queryset
+from .soi_scope import can_search_sois_for_selection
+from .soi_scope import search_active_sois
 from .volunteer_scope import can_search_volunteers_for_selection
+from .volunteer_scope import is_volunteer_selection_admin
 from .volunteer_scope import search_active_volunteers
-
+from .volunteer_scope import volunteer_name_order
 User = get_user_model()
 
 
@@ -134,8 +145,10 @@ class UnitDetailView(LoginRequiredMixin, DetailView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         # Pass the unit's active volunteers to the template.
+        # Alphabetical by display name (case-insensitive) so "amit" and "Amit"
+        # sort together; serial_no stays a display column only.
         context["volunteers"] = self.object.volunteers.filter(is_active=True).order_by(
-            "serial_no"
+            Lower("name"),
         )
         return context
 
@@ -161,10 +174,12 @@ class VolunteerListView(LoginRequiredMixin, ListView):
     paginate_by = 50  # 50 rows per page keeps the page fast
 
     def get_queryset(self):
+        # Alphabetical by volunteer name across all units (case-insensitive so
+        # mixed-case names still sort A–Z). Unit name is only a tiebreaker.
         qs = (
             Volunteer.objects.select_related("unit")  # joins Unit in a single SQL query
             .filter(is_active=True)
-            .order_by("unit__name", "serial_no")
+            .order_by(*volunteer_name_order())
         )
 
         self.q = self.request.GET.get("q", "").strip()
@@ -588,6 +603,248 @@ class VolunteerSearchView(LoginRequiredMixin, UserPassesTestMixin, View):
     def get(self, request, *args, **kwargs):
         # ``q`` is the typed prefix from jQuery UI; empty → no DB work.
         results = search_active_volunteers(
+            request.user,
+            request.GET.get("q", ""),
+            unit=getattr(request.user, "unit", None),
+        )
+        return JsonResponse({"results": results})
+
+
+class EquipmentSearchView(LoginRequiredMixin, UserPassesTestMixin, View):
+    """
+    JSON autocomplete for functional equipment (Admin statewide / UIC managed tree).
+
+    Same auth gate as volunteer search so Incident / Bandobust operators can use it.
+    """
+
+    def test_func(self) -> bool:
+        return can_search_volunteers_for_selection(self.request.user)
+
+    def handle_no_permission(self):
+        if not self.request.user.is_authenticated:
+            return LoginRequiredMixin.handle_no_permission(self)
+        return JsonResponse({"results": [], "detail": "forbidden"}, status=403)
+
+    def get(self, request, *args, **kwargs):
+        results = search_functional_equipment(
+            request.user,
+            request.GET.get("q", ""),
+            unit=getattr(request.user, "unit", None),
+        )
+        return JsonResponse({"results": results})
+
+
+class VehicleSearchView(LoginRequiredMixin, UserPassesTestMixin, View):
+    """
+    JSON autocomplete for available vehicles (Admin statewide / UIC managed tree).
+    """
+
+    def test_func(self) -> bool:
+        return can_search_volunteers_for_selection(self.request.user)
+
+    def handle_no_permission(self):
+        if not self.request.user.is_authenticated:
+            return LoginRequiredMixin.handle_no_permission(self)
+        return JsonResponse({"results": [], "detail": "forbidden"}, status=403)
+
+    def get(self, request, *args, **kwargs):
+        results = search_available_vehicles(
+            request.user,
+            request.GET.get("q", ""),
+            unit=getattr(request.user, "unit", None),
+        )
+        return JsonResponse({"results": results})
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SOI LIST / DETAIL / CREATE / UPDATE + AUTOCOMPLETE SEARCH
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _can_manage_sois(user) -> bool:
+    """
+    Return whether ``user`` may create or edit SOI roster rows.
+
+    Admin (application role or superuser) may manage any SOI. UIC needs an
+    assigned unit so create/update can scope the unit dropdown to the tree.
+    """
+    if is_volunteer_selection_admin(user):
+        return True
+    return bool(
+        getattr(user, "is_authenticated", False)
+        and getattr(user, "is_unit_in_charge", False)
+        and getattr(user, "unit_id", None) is not None,
+    )
+
+
+def _sois_visible_queryset(user):
+    """
+    SOIs the user may see on list/detail pages.
+
+    Same pool as selection (Admin statewide / UIC managed tree).
+    """
+    return active_sois_queryset(user)
+
+
+class SoiListView(LoginRequiredMixin, ListView):
+    """
+    Paginated, searchable table of active SOIs in the caller's scope.
+
+    Supported GET parameters:
+      ?q=<name>      — case-insensitive name search
+      ?unit=<id>     — filter to a specific unit (still within scope)
+      ?gender=<M|F>  — filter by gender
+    """
+
+    model = Soi
+    template_name = "personnel/soi_list.html"
+    context_object_name = "sois"
+    paginate_by = 50
+
+    def get_queryset(self):
+        # Scope first so UIC never sees foreign-unit SOIs even via ?unit=.
+        qs = _sois_visible_queryset(self.request.user).order_by(
+            "unit__name",
+            "name",
+        )
+
+        self.q = self.request.GET.get("q", "").strip()
+        self.unit_id = self.request.GET.get("unit", "").strip()
+        self.gender = self.request.GET.get("gender", "").strip()
+
+        if self.q:
+            qs = qs.filter(name__icontains=self.q)
+        if self.unit_id:
+            qs = qs.filter(unit_id=self.unit_id)
+        if self.gender:
+            qs = qs.filter(gender=self.gender)
+
+        return qs
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["q"] = self.q
+        context["selected_unit"] = self.unit_id
+        context["selected_gender"] = self.gender
+        # Unit filter dropdown: Admin sees all units; UIC sees managed tree.
+        if is_volunteer_selection_admin(self.request.user):
+            context["units"] = Unit.objects.order_by("name")
+        elif getattr(self.request.user, "unit", None) is not None:
+            context["units"] = self.request.user.unit.managed_units()
+        else:
+            context["units"] = Unit.objects.none()
+        context["total_count"] = self.get_queryset().count()
+        context["can_manage"] = _can_manage_sois(self.request.user)
+        return context
+
+
+class SoiDetailView(LoginRequiredMixin, DetailView):
+    """Full detail card for a single SOI (scoped queryset)."""
+
+    model = Soi
+    template_name = "personnel/soi_detail.html"
+    context_object_name = "soi"
+
+    def get_queryset(self):
+        # Detail uses the same scope as list so a forged PK cannot leak.
+        return _sois_visible_queryset(self.request.user)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["can_manage"] = _can_manage_sois(self.request.user)
+        return context
+
+
+class SoiCreateView(LoginRequiredMixin, UserPassesTestMixin, CreateView):
+    """
+    Create a new SOI roster row.
+
+    Admin may post to any unit; UIC may only choose units in their managed tree
+    (enforced by SoiForm).
+    """
+
+    model = Soi
+    form_class = SoiForm
+    template_name = "personnel/soi_form.html"
+
+    def test_func(self) -> bool:
+        return _can_manage_sois(self.request.user)
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        # Pass the operator into the form so unit queryset is scoped.
+        kwargs["user"] = self.request.user
+        return kwargs
+
+    def form_valid(self, form):
+        messages.success(
+            self.request,
+            f"SOI “{form.instance.name}” created.",
+        )
+        return super().form_valid(form)
+
+    def get_success_url(self):
+        return reverse("personnel:soi-detail", kwargs={"pk": self.object.pk})
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["is_create"] = True
+        return context
+
+
+class SoiUpdateView(LoginRequiredMixin, UserPassesTestMixin, UpdateView):
+    """Edit an existing SOI that falls inside the operator's scope."""
+
+    model = Soi
+    form_class = SoiForm
+    template_name = "personnel/soi_form.html"
+    context_object_name = "soi"
+
+    def test_func(self) -> bool:
+        return _can_manage_sois(self.request.user)
+
+    def get_queryset(self):
+        return _sois_visible_queryset(self.request.user)
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["user"] = self.request.user
+        return kwargs
+
+    def form_valid(self, form):
+        messages.success(
+            self.request,
+            f"SOI “{form.instance.name}” updated.",
+        )
+        return super().form_valid(form)
+
+    def get_success_url(self):
+        return reverse("personnel:soi-detail", kwargs={"pk": self.object.pk})
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["is_create"] = False
+        return context
+
+
+class SoiSearchView(LoginRequiredMixin, UserPassesTestMixin, View):
+    """
+    JSON helper for jQuery UI Autocomplete (incident dispatch, training enrol).
+
+    Response shape: ``{"results": [{"id": pk, "label": "..."}, ...]}``.
+    Same Admin / UIC gate as volunteer search.
+    """
+
+    def test_func(self) -> bool:
+        return can_search_sois_for_selection(self.request.user)
+
+    def handle_no_permission(self):
+        if not self.request.user.is_authenticated:
+            return LoginRequiredMixin.handle_no_permission(self)
+        return JsonResponse({"results": [], "detail": "forbidden"}, status=403)
+
+    def get(self, request, *args, **kwargs):
+        results = search_active_sois(
             request.user,
             request.GET.get("q", ""),
             unit=getattr(request.user, "unit", None),

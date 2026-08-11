@@ -108,7 +108,7 @@
     <div class="col-md-7">
       <div class="card shadow-sm">
         <div class="card-header fw-semibold">
-          Attendance ({{ traininginstance.attendances.count }})
+          Volunteer Attendance ({{ traininginstance.attendances.count }})
         </div>
         <div class="card-body p-0">
           <div class="table-responsive">
@@ -127,6 +127,46 @@
                   {# Name links to the volunteer detail page. #}
                   <td>
                     <a href="{% url 'personnel:volunteer-detail' att.volunteer.pk %}">{{ att.volunteer.name }}</a>
+                  </td>
+                  <td>
+                    {% if att.enrolled_by %}
+                      {{ att.enrolled_by.name|default:att.enrolled_by.username }}
+                    {% else %}
+                      —
+                    {% endif %}
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if traininginstance.soi_attendances.all %}
+    <div class="col-md-7">
+      <div class="card shadow-sm">
+        <div class="card-header fw-semibold">
+          SOI Attendance ({{ traininginstance.soi_attendances.count }})
+        </div>
+        <div class="card-body p-0">
+          <div class="table-responsive">
+            <table class="table table-sm table-striped mb-0 align-middle small">
+              <thead class="table-dark">
+                <tr>
+                  <th>#</th>
+                  <th>SOI</th>
+                  <th>Enrolled by</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for att in traininginstance.soi_attendances.all %}
+                <tr>
+                  <td class="text-muted">{{ forloop.counter }}</td>
+                  <td>
+                    <a href="{% url 'personnel:soi-detail' att.soi.pk %}">{{ att.soi.name }}</a>
                   </td>
                   <td>
                     {% if att.enrolled_by %}

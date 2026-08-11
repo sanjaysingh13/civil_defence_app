@@ -212,7 +212,19 @@ class Unit(TimeStampedModel):
 
         Walks the tree breadth-first so deep nesting (grandchildren, …) works
         without recursion limits. Leaf units return ``[self.pk]`` only.
+
+        Results are cached (Redis in production, LocMem locally) and invalidated
+        whenever any Unit is saved or deleted — see ``selection_cache``.
         """
+        from civil_defence_app.personnel.selection_cache import (
+            get_or_set_managed_unit_ids,
+        )
+
+        # Cache the expensive tree walk; compute_fn runs only on miss.
+        return get_or_set_managed_unit_ids(self.pk, self._compute_managed_unit_ids)
+
+    def _compute_managed_unit_ids(self) -> list[int]:
+        """Uncached BFS walk used by :meth:`managed_unit_ids` on cache miss."""
         # Start with ourselves — the owning / "home" unit is always in scope.
         ids: list[int] = [self.pk]
         seen = {self.pk}
@@ -482,6 +494,17 @@ class Volunteer(TimeStampedModel):
         default="",
     )
 
+    # Optional portrait photo shown on volunteer detail / dispatch chips.
+    # ImageField stores the file under MEDIA_ROOT via upload_to; blank/null
+    # keep existing roster rows valid until an operator uploads a photo.
+    avatar = models.ImageField(
+        _("Avatar"),
+        upload_to="personnel/volunteers/avatars/",
+        blank=True,
+        null=True,
+        help_text=_("Optional profile photograph of the volunteer."),
+    )
+
     # ── Status ────────────────────────────────────────────────────────────────
 
     is_active = models.BooleanField(
@@ -510,7 +533,11 @@ class Volunteer(TimeStampedModel):
     class Meta:
         verbose_name = _("Volunteer")
         verbose_name_plural = _("Volunteers")
-        ordering = ["unit", "serial_no"]
+        # Default list order by name then unit (case-sensitive at the Meta
+        # level — Django Meta.ordering cannot use Lower()). List views and
+        # selection helpers use volunteer_scope.volunteer_name_order() for
+        # case-insensitive A–Z sorting in the UI.
+        ordering = ["name", "unit__name"]
 
         # Composite uniqueness: a serial number is unique within a unit.
         # DB-level Aadhaar check mirrors AADHAAR_VALIDATOR so bulk updates
@@ -564,6 +591,192 @@ class Volunteer(TimeStampedModel):
             base = f"{base}/"
         ref_norm = ref.replace("\\", "/").lstrip("/")
         return iri_to_uri(f"{base}{ref_norm}")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SOI — Staff-officer Cum Instructor (permanent rank)
+#
+# SOIs are permanent Civil Defence employees (salary, not day-wages). They are
+# the first commanding level above Volunteers: they lead volunteer teams on
+# incidents, participate in trainings, and conduct Awareness Programmes.
+#
+# Unlike Volunteer roster rows, an SOI may optionally be linked to a User
+# account (Admin or Unit In-Charge) so the same person can log into the app.
+# There is no office-duty / days-worked wage ledger for SOIs.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def soi_avatar_upload_to(instance: "Soi", filename: str) -> str:
+    """
+    Build the MEDIA path for an SOI avatar upload.
+
+    Django calls this whenever an ImageField is saved.  We keep every SOI
+    portrait under one folder so media backups and CDN rules stay simple.
+    ``Path(filename).name`` strips any client-supplied directory traversal
+    from the original filename.
+    """
+    # Import Path locally so this helper stays usable even if the module
+    # top-level imports change later (keeps the callable self-contained).
+    from pathlib import Path
+
+    safe_name = Path(filename).name
+    return f"personnel/sois/avatars/{safe_name}"
+
+
+class Soi(TimeStampedModel):
+    """
+    Staff-officer Cum Instructor — permanent employee posted to one Unit.
+
+    SOIs command Volunteers in the field, take part in trainings, and (in a
+    later UI) run Awareness Programmes for citizens.  They are paid a salary
+    rather than wages based on days worked, so they are *not* included in the
+    Volunteer office-duty CSV wage workflow.
+    """
+
+    # ── Organisational ───────────────────────────────────────────────────────
+
+    # Every SOI is posted to exactly one Unit (district / HQ child). PROTECT
+    # stops accidental Unit deletion while SOIs still reference it.
+    unit = models.ForeignKey(
+        "personnel.Unit",
+        verbose_name=_("Unit"),
+        on_delete=models.PROTECT,
+        related_name="sois",
+    )
+
+    # ── Personal Information ──────────────────────────────────────────────────
+
+    name = models.CharField(_("Full Name"), max_length=255)
+
+    # Same single-letter gender codes as Volunteer (M / F / O).
+    gender = models.CharField(
+        _("Gender"),
+        max_length=1,
+        choices=GenderChoice,
+        default=GenderChoice.OTHER,
+    )
+
+    # Date of birth; optional until HR records are complete.
+    dob = models.DateField(_("Date of Birth"), null=True, blank=True)
+
+    blood_group = models.CharField(
+        _("Blood Group"),
+        max_length=4,
+        choices=BloodGroupChoice,
+        default=BloodGroupChoice.UNKNOWN,
+    )
+
+    # Residential / correspondence address (free text).
+    address = models.TextField(_("Address"), blank=True, default="")
+
+    # ── Government IDs ────────────────────────────────────────────────────────
+
+    # Aadhaar: exactly 12 digits or blank — same rules as Volunteer.
+    aadhar_no = models.CharField(
+        _("Aadhaar Card No."),
+        max_length=12,
+        blank=True,
+        default="",
+        validators=[AADHAAR_VALIDATOR],
+    )
+
+    # Government HRMS employee number for permanent staff.
+    hrms_number = models.CharField(
+        _("HRMS Number"),
+        max_length=30,
+        blank=True,
+        default="",
+        help_text=_("Permanent employee ID in the government HRMS system."),
+    )
+
+    # Optional portrait; blank until an operator uploads one.
+    avatar = models.ImageField(
+        _("Avatar"),
+        upload_to=soi_avatar_upload_to,
+        blank=True,
+        null=True,
+        help_text=_("Optional profile photograph of the SOI."),
+    )
+
+    # Optional login account. SET_NULL keeps the SOI roster row if the User
+    # is deleted. related_name="soi_profile" lets code do user.soi_profile.
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        verbose_name=_("Linked User Account"),
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="soi_profile",
+        help_text=_(
+            "Optional app login for this SOI. When set, the user must hold "
+            "Admin or Unit In-Charge role.",
+        ),
+    )
+
+    # Soft deactivate without deleting historical incident/training links.
+    is_active = models.BooleanField(
+        _("Is Active"),
+        default=True,
+        help_text=_("Uncheck to deactivate without deleting the record"),
+    )
+
+    class Meta:
+        verbose_name = _("SOI")
+        verbose_name_plural = _("SOIs")
+        ordering = ["unit", "name"]
+        constraints = [
+            # Same Aadhaar integrity rule as Volunteer: empty string OR 12 digits.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(aadhar_no="")
+                    | models.Q(aadhar_no__regex=AADHAAR_REGEX)
+                ),
+                name="soi_aadhar_no_12_digits_or_empty",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        # Show unit so Admin statewide lists can tell same-named SOIs apart.
+        return f"{self.name} ({self.unit.name})"
+
+    def clean(self):
+        """
+        Validate optional User link against allowed application roles.
+
+        Django calls clean() from full_clean() (forms, admin). We only allow
+        linking an SOI to a User whose role is ADMIN or UNIT_IN_CHARGE —
+        Volunteer-role accounts must not become SOI logins.
+        """
+        # Call Model.clean() first so any parent/mixin checks still run.
+        super().clean()
+        # No linked user → nothing to validate (roster-only SOI is allowed).
+        if self.user_id is None:
+            return
+        # Import lazily to avoid circular imports at module load time
+        # (users.models already FKs personnel.Unit).
+        from civil_defence_app.users.models import UserRole
+
+        role = getattr(self.user, "role", None)
+        if role not in {UserRole.ADMIN, UserRole.UNIT_IN_CHARGE}:
+            raise ValidationError(
+                {
+                    "user": _(
+                        "Linked user must have Admin or Unit In-Charge role.",
+                    ),
+                },
+            )
+
+    def get_age(self) -> int | None:
+        """Calculate current age from date of birth (same logic as Volunteer)."""
+        if not self.dob:
+            return None
+        from django.utils import timezone
+
+        today = timezone.now().date()
+        age = today.year - self.dob.year
+        if (today.month, today.day) < (self.dob.month, self.dob.day):
+            age -= 1
+        return age
 
 
 # ─────────────────────────────────────────────────────────────────────────────

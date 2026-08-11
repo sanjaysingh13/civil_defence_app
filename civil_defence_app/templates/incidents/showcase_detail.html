@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+{% load static i18n %}
+
+{% block title %}
+  {% if showcase %}
+    {{ showcase.title }} — Showcase
+  {% else %}
+    Showcase — Civil Defence
+  {% endif %}
+{% endblock title %}
+
+{% block bodyclass %}page-showcase{% endblock bodyclass %}
+
+{% block css %}
+  {{ block.super }}
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap"
+        rel="stylesheet" />
+  <link href="{% static 'css/showcase.css' %}" rel="stylesheet" />
+{% endblock css %}
+
+{% block content %}
+  <div class="showcase-page">
+    {% if not showcase %}
+      <section class="showcase-empty" aria-label="Showcase">
+        <p class="showcase-kicker">Showcase</p>
+        <h1 class="showcase-title">No featured incident yet</h1>
+        <p class="showcase-lede">
+          When Civil Defence publishes a Showcase, the latest response story
+          will appear here.
+        </p>
+      </section>
+    {% else %}
+      <header class="showcase-header">
+        <div class="showcase-header__meta">
+          <p class="showcase-kicker">
+            {% if is_latest %}
+              Latest Showcase
+            {% else %}
+              Showcase Archive
+            {% endif %}
+          </p>
+          {% if showcase.published_at %}
+            <time class="showcase-date"
+                  datetime="{{ showcase.published_at|date:'c' }}">
+              {{ showcase.published_at|date:"d M Y" }}
+            </time>
+          {% endif %}
+        </div>
+        <h1 class="showcase-title">{{ showcase.title }}</h1>
+      </header>
+
+      <nav class="showcase-time-nav"
+           aria-label="Browse showcases by time">
+        {% if older_showcase %}
+          <a class="showcase-time-nav__btn showcase-time-nav__btn--older"
+             href="{% url 'incidents:showcase-detail' older_showcase.pk %}"
+             title="{{ older_showcase.title }}">
+            <span class="showcase-time-nav__arrow" aria-hidden="true">←</span>
+            <span class="showcase-time-nav__label">
+              <span class="showcase-time-nav__hint">Earlier</span>
+              <span class="showcase-time-nav__name">{{ older_showcase.title }}</span>
+            </span>
+          </a>
+        {% else %}
+          <span class="showcase-time-nav__btn is-disabled" aria-disabled="true">
+            <span class="showcase-time-nav__arrow" aria-hidden="true">←</span>
+            <span class="showcase-time-nav__label">
+              <span class="showcase-time-nav__hint">Earlier</span>
+              <span class="showcase-time-nav__name">End of archive</span>
+            </span>
+          </span>
+        {% endif %}
+
+        {% if newer_showcase %}
+          <a class="showcase-time-nav__btn showcase-time-nav__btn--newer"
+             href="{% url 'incidents:showcase-detail' newer_showcase.pk %}"
+             title="{{ newer_showcase.title }}">
+            <span class="showcase-time-nav__label">
+              <span class="showcase-time-nav__hint">Newer</span>
+              <span class="showcase-time-nav__name">{{ newer_showcase.title }}</span>
+            </span>
+            <span class="showcase-time-nav__arrow" aria-hidden="true">→</span>
+          </a>
+        {% elif not is_latest %}
+          <a class="showcase-time-nav__btn showcase-time-nav__btn--newer"
+             href="{% url 'incidents:showcase-latest' %}">
+            <span class="showcase-time-nav__label">
+              <span class="showcase-time-nav__hint">Newest</span>
+              <span class="showcase-time-nav__name">Back to latest</span>
+            </span>
+            <span class="showcase-time-nav__arrow" aria-hidden="true">→</span>
+          </a>
+        {% else %}
+          <span class="showcase-time-nav__btn is-disabled" aria-disabled="true">
+            <span class="showcase-time-nav__label">
+              <span class="showcase-time-nav__hint">Newer</span>
+              <span class="showcase-time-nav__name">You are on the latest</span>
+            </span>
+            <span class="showcase-time-nav__arrow" aria-hidden="true">→</span>
+          </span>
+        {% endif %}
+      </nav>
+
+      {% if media_list %}
+        <section class="showcase-media" aria-label="Incident media">
+          <div id="showcaseMediaCarousel"
+               class="carousel slide showcase-carousel"
+               data-bs-interval="false">
+            {% if media_list|length > 1 %}
+              <div class="carousel-indicators">
+                {% for media in media_list %}
+                  <button type="button"
+                          data-bs-target="#showcaseMediaCarousel"
+                          data-bs-slide-to="{{ forloop.counter0 }}"
+                          {% if forloop.first %}class="active" aria-current="true"{% endif %}
+                          aria-label="Slide {{ forloop.counter }} of {{ media_list|length }}"></button>
+                {% endfor %}
+              </div>
+            {% endif %}
+            <div class="carousel-inner">
+              {% for media in media_list %}
+                <div class="carousel-item {% if forloop.first %}active{% endif %}">
+                  <div class="showcase-media-frame">
+                    {% if media.is_image %}
+                      <img src="{{ media.file.url }}"
+                           class="showcase-media-slide"
+                           alt="{{ media.caption|default:showcase.title }}" />
+                    {% elif media.is_video %}
+                      <video class="showcase-media-slide"
+                             controls
+                             playsinline
+                             preload="metadata"
+                             aria-label="{{ media.caption|default:showcase.title }}">
+                        <source src="{{ media.file.url }}" type="{{ media.video_mime_type }}" />
+                        <a href="{{ media.file.url }}" target="_blank" rel="noopener">Download video</a>
+                      </video>
+                    {% else %}
+                      <div class="showcase-media-fallback">
+                        <p>Preview not available for this file type.</p>
+                        <a href="{{ media.file.url }}"
+                           target="_blank"
+                           rel="noopener"
+                           class="btn btn-outline-light btn-sm">Download file</a>
+                      </div>
+                    {% endif %}
+                  </div>
+                  {% if media.caption %}
+                    <p class="showcase-media-caption">{{ media.caption }}</p>
+                  {% endif %}
+                </div>
+              {% endfor %}
+            </div>
+            {% if media_list|length > 1 %}
+              <button class="carousel-control-prev"
+                      type="button"
+                      data-bs-target="#showcaseMediaCarousel"
+                      data-bs-slide="prev">
+                <span class="carousel-control-prev-icon" aria-hidden="true"></span>
+                <span class="visually-hidden">Previous</span>
+              </button>
+              <button class="carousel-control-next"
+                      type="button"
+                      data-bs-target="#showcaseMediaCarousel"
+                      data-bs-slide="next">
+                <span class="carousel-control-next-icon" aria-hidden="true"></span>
+                <span class="visually-hidden">Next</span>
+              </button>
+            {% endif %}
+          </div>
+        </section>
+      {% endif %}
+
+      <section class="showcase-story" aria-label="Description">
+        <p class="showcase-story__body">{{ showcase.description|linebreaksbr }}</p>
+      </section>
+
+      {% if mentions %}
+        <section class="showcase-mentions" aria-label="Special mentions">
+          <h2 class="showcase-mentions__heading">Special Mentions</h2>
+          <ul class="showcase-mentions__grid">
+            {% for mention in mentions %}
+              <li class="showcase-mention">
+                <div class="showcase-mention__avatar-wrap">
+                  {% if mention.avatar %}
+                    <img class="showcase-mention__avatar"
+                         src="{{ mention.avatar.url }}"
+                         alt=""
+                         width="112"
+                         height="112" />
+                  {% else %}
+                    <span class="showcase-mention__avatar showcase-mention__avatar--placeholder"
+                          aria-hidden="true">
+                      {{ mention.person_name|slice:":1"|upper }}
+                    </span>
+                  {% endif %}
+                </div>
+                <div class="showcase-mention__copy">
+                  <p class="showcase-mention__name">{{ mention.person_name }}</p>
+                  <p class="showcase-mention__rank">{{ mention.rank }}</p>
+                  <p class="showcase-mention__act">{{ mention.commendation }}</p>
+                </div>
+              </li>
+            {% endfor %}
+          </ul>
+        </section>
+      {% endif %}
+    {% endif %}
+  </div>
+{% endblock content %}
+
+{% block inline_javascript %}
+  <script>
+    (function() {
+      var carouselEl = document.getElementById("showcaseMediaCarousel");
+      if (!carouselEl) {
+        return;
+      }
+      carouselEl.addEventListener("slide.bs.carousel", function() {
+        carouselEl.querySelectorAll("video").forEach(function(video) {
+          video.pause();
+        });
+      });
+    })();
+  </script>
+{% endblock inline_javascript %}

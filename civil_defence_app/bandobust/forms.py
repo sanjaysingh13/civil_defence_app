@@ -17,6 +17,7 @@ from civil_defence_app.equipment.models import Equipment
 from civil_defence_app.personnel.models import Unit
 from civil_defence_app.personnel.models import Volunteer
 from civil_defence_app.personnel.resource_scope import functional_equipment_queryset
+from civil_defence_app.personnel.volunteer_scope import volunteer_name_order
 
 from .models import BandobustDuty
 
@@ -57,14 +58,14 @@ class BandobustDutyForm(forms.ModelForm):
         required=False,
         label=_("Equipment (optional)"),
         help_text=_(
-            "Select functional equipment. Admins may pick any unit statewide; "
+            "Type to search. Admins may pick any unit statewide; "
             "Unit In-Charge sees their unit and subunits."
         ),
         widget=forms.SelectMultiple(
             attrs={
-                "class": "form-select",
-                "size": "6",
+                "class": "d-none",
                 "id": "id_equipment_items",
+                "aria-hidden": "true",
             },
         ),
     )
@@ -139,7 +140,7 @@ class BandobustDutyForm(forms.ModelForm):
             vol_qs = (
                 Volunteer.objects.filter(is_active=True)
                 .select_related("unit")
-                .order_by("unit__name", "name")
+                .order_by(*volunteer_name_order())
             )
         elif unit is not None:
             vol_qs = (
@@ -148,7 +149,7 @@ class BandobustDutyForm(forms.ModelForm):
                     is_active=True,
                 )
                 .select_related("unit")
-                .order_by("unit__name", "name")
+                .order_by(*volunteer_name_order())
             )
         else:
             vol_qs = Volunteer.objects.none()
@@ -171,6 +172,52 @@ class BandobustDutyForm(forms.ModelForm):
             self.fields["equipment_items"].label = _(
                 "Additional equipment (optional)",
             )
+
+    def selected_resource_chips(self, field_name: str) -> list[dict[str, str]]:
+        """
+        Bound-form chip seed for hidden multi-selects (volunteers / equipment).
+
+        Loads only posted PKs so failed validation does not re-serialize the
+        statewide pool into HTML.
+        """
+        if not self.is_bound:
+            return []
+        data = self.data
+        if hasattr(data, "getlist"):
+            raw = list(data.getlist(field_name))
+        else:
+            raw_val = data.get(field_name, [])
+            if raw_val is None:
+                raw = []
+            elif isinstance(raw_val, (list, tuple)):
+                raw = list(raw_val)
+            else:
+                raw = [raw_val]
+        parsed: list[int] = []
+        for pk_str in raw:
+            try:
+                parsed.append(int(pk_str))
+            except (TypeError, ValueError):
+                continue
+        if not parsed:
+            return []
+        field = self.fields.get(field_name)
+        if field is None:
+            return []
+        return [
+            {"value": str(obj.pk), "label": str(obj)}
+            for obj in field.queryset.filter(pk__in=parsed)
+        ]
+
+    @property
+    def selected_volunteer_chips(self) -> list[dict[str, str]]:
+        """Template-safe chip seed for volunteers (json_script)."""
+        return self.selected_resource_chips("volunteers")
+
+    @property
+    def selected_equipment_chips(self) -> list[dict[str, str]]:
+        """Template-safe chip seed for equipment (json_script)."""
+        return self.selected_resource_chips("equipment_items")
 
     def clean(self):
         """
