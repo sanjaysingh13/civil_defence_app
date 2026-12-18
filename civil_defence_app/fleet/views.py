@@ -52,7 +52,7 @@ class VehicleListView(LoginRequiredMixin, ListView):
         context["selected_unit"]   = self.unit_id
         context["type_choices"]    = VehicleType.choices
         context["status_choices"]  = VehicleStatus.choices
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
         context["units"] = Unit.objects.order_by("name")
         return context
 

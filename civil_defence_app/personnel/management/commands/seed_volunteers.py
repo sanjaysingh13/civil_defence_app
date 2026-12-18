@@ -42,10 +42,10 @@ from civil_defence_app.personnel.models import (
     BloodGroupChoice,
     CategoryChoice,
     GenderChoice,
-    Unit,
     Volunteer,
     normalize_aadhaar,
 )
+from civil_defence_app.units.models import Unit
 
 
 # ─────────────────────────────────────────────────────────────────────────────

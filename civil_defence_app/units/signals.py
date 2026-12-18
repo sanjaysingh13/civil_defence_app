@@ -1,13 +1,13 @@
 """
-Personnel signal handlers — keep selection caches coherent with Unit edits.
+Units signal handlers — keep selection caches coherent with Unit edits.
 """
 
 from django.db.models.signals import post_delete
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
-from civil_defence_app.personnel.models import Unit
 from civil_defence_app.personnel.selection_cache import bump_unit_tree_version
+from civil_defence_app.units.models import Unit
 
 
 @receiver(post_save, sender=Unit)

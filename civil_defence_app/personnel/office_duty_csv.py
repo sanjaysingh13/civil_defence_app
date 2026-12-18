@@ -25,7 +25,7 @@ from django.db import transaction
 
 from civil_defence_app.personnel.models import DutyNature
 from civil_defence_app.personnel.models import OfficeDutyMonthSubmission
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.units.models import Unit
 from civil_defence_app.personnel.models import Volunteer
 from civil_defence_app.personnel.models import VolunteerOfficeDutyMonth
 

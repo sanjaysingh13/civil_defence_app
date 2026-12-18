@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import factory
-from factory import LazyAttribute
 from factory import Sequence
 from factory import SubFactory
 from factory import post_generation
@@ -18,27 +17,10 @@ from civil_defence_app.incidents.models import IncidentType
 from civil_defence_app.incidents.models import Showcase
 from civil_defence_app.incidents.models import ShowcaseSpecialMention
 from civil_defence_app.personnel.models import Soi
-from civil_defence_app.personnel.models import Unit
 from civil_defence_app.personnel.models import Volunteer
+from civil_defence_app.units.tests.factories import UnitFactory
 from civil_defence_app.users.models import User
 from civil_defence_app.users.models import UserRole
-
-
-class UnitFactory(DjangoModelFactory[Unit]):
-    """
-    Creates a Unit (district).  The slug is derived from the name so both
-    fields remain consistent and URL-safe without manual effort.
-
-    Sequence() appends an incrementing integer to the name to guarantee
-    uniqueness across test runs — important because Unit.name has unique=True.
-    """
-
-    name = Sequence(lambda n: f"TEST DISTRICT {n}")
-    slug = LazyAttribute(lambda o: o.name.lower().replace(" ", "-"))
-
-    class Meta:
-        model = Unit
-        django_get_or_create = ["name"]
 
 
 class VolunteerFactory(DjangoModelFactory[Volunteer]):

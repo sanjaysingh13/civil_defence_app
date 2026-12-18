@@ -22,7 +22,7 @@ from django.utils.text import slugify
 
 if TYPE_CHECKING:
     from civil_defence_app.equipment.models import EquipmentType
-    from civil_defence_app.personnel.models import Unit
+    from civil_defence_app.units.models import Unit
 
 
 def equipment_type_asset_code(equipment_type: EquipmentType) -> str:

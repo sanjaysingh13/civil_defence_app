@@ -59,7 +59,7 @@ from django.utils.text import slugify
 
 from civil_defence_app.equipment.models import Equipment, EquipmentCategory, EquipmentStatus
 from civil_defence_app.personnel.district_maps import UNIT_NAME_MAP
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.units.models import Unit
 
 
 # ─────────────────────────────────────────────────────────────────────────────

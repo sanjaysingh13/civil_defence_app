@@ -39,7 +39,7 @@ from civil_defence_app.incidents.models import Incident
 from civil_defence_app.incidents.models import IncidentLog
 from civil_defence_app.incidents.models import IncidentStatus
 from civil_defence_app.incidents.models import IncidentType
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.units.models import Unit
 
 # ---------------------------------------------------------------------------
 # Default path to the Kolkata incident register (user-supplied file).

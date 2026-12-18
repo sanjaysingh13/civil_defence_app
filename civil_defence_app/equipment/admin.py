@@ -5,7 +5,7 @@ from django.contrib import admin
 from django.http import JsonResponse
 from django.urls import path
 
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.units.models import Unit
 
 from .asset_tag import build_next_unique_id
 from .models import Equipment

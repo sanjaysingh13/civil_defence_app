@@ -64,6 +64,7 @@ urlpatterns = [
     path(
         "personnel/", include("civil_defence_app.personnel.urls", namespace="personnel")
     ),
+    path("units/", include("civil_defence_app.units.urls", namespace="units")),
     path("training/", include("civil_defence_app.training.urls", namespace="training")),
     path("accounts/", include("allauth.urls")),
     # Your stuff: custom urls includes go here

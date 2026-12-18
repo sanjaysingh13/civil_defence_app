@@ -313,7 +313,7 @@ class TestSeedEquipmentCommand:
         A district like 'Purulia' (not seeded from volunteer data) must be
         created as a new Unit row when the command runs for the first time.
         """
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
 
         xlsx = _write_tmp_xlsx(tmp_path, [
             {"district": "Purulia", "circ_saw_total": 2, "circ_saw_func": 1,

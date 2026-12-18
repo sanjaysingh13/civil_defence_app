@@ -48,7 +48,7 @@ class BandobustDuty(TimeStampedModel):
     )
 
     unit = models.ForeignKey(
-        "personnel.Unit",
+        "units.Unit",
         verbose_name=_("Owning Unit"),
         on_delete=models.PROTECT,
         related_name="bandobust_duties",

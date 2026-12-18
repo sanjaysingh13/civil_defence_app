@@ -254,7 +254,7 @@
         </h3>
         <ul class="mb-0">
           <li>
-            <a href="{% url 'personnel:unit-list' %}">Units / Districts</a> — structure of the organisation.
+            <a href="{% url 'units:unit-list' %}">Units / Districts</a> — structure of the organisation.
           </li>
           <li>
             <a href="{% url 'personnel:volunteer-list' %}">Volunteers</a> — search, filter, open a volunteer’s detail page.
@@ -327,7 +327,7 @@
             <h3 class="h6 mb-2">Organisation</h3>
             <ul class="mb-0">
               <li>
-                <a href="{% url 'admin:personnel_unit_changelist' %}">Unit management</a> — districts / units hierarchy.
+                <a href="{% url 'admin:units_unit_changelist' %}">Unit management</a> — districts / units hierarchy.
               </li>
               <li>After structural changes, spot-check inventory and training summaries so dashboards still match reality.</li>
             </ul>
@@ -343,11 +343,11 @@
   </div>
 </div>
 
-{#
+<!--
   Accordion reference material.
   Each language panel needs its own accordion id so Bootstrap collapse targets
   do not clash when all three panels exist in the DOM.
-#}
+-->
 <div class="accordion mb-4" id="workflowReferenceAccordionEn">
   <div class="accordion-item">
     <h2 class="accordion-header" id="headingRolesEn">

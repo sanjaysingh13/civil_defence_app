@@ -77,7 +77,7 @@ class BandobustListView(LoginRequiredMixin, ListView):
         context = super().get_context_data(**kwargs)
         context["q"] = self.q
         context["selected_unit"] = self.unit_id
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
 
         context["units"] = Unit.objects.order_by("name")
         context["can_create"] = is_bandobust_admin(self.request.user) or (
@@ -140,7 +140,7 @@ class BandobustCreateView(BandobustCreateRequiredMixin, LoginRequiredMixin, View
         )
         if not raw_unit_id:
             return None
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
 
         return Unit.objects.filter(pk=raw_unit_id).first()
 

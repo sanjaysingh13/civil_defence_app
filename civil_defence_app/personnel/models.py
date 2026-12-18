@@ -1,22 +1,19 @@
 """
 Personnel app models.
 
-This app is the heart of the Civil Defence database.  It stores two things:
+This app stores Civil Defence people and related duty records:
 
-1.  Unit  — a Civil Defence district/unit (e.g. ALIPURDUAR, BANKURA …).
-            Equipment, Fleet and Incidents all reference this same model, so it
-            lives here as the canonical source.  Other apps import it with a
-            string reference ("personnel.Unit") to avoid circular imports.
-
-2.  Volunteer — a single Civil Defence volunteer record.  All 25 columns from
+1.  Volunteer — a single Civil Defence volunteer record.  All 25 columns from
                 the source Excel / Parquet file are mapped here, with proper
                 field types (CharField, DateField, BooleanField …) rather than
                 storing everything as raw text.
 
-Django models are Python classes that inherit from django.db.models.Model.
-Each class attribute that is a Field instance becomes a database column.
-The __str__ method controls what Django shows when it needs to represent an
-object as a string (e.g. in the admin, dropdowns, shell).
+2.  Soi — Staff-officer Cum Instructor (permanent staff) roster.
+
+3.  Office-duty month rows / submission markers for monthly CSV workflows.
+
+Organisational Units live in ``civil_defence_app.units`` and are referenced
+here via ForeignKey("units.Unit").
 """
 
 import calendar
@@ -139,158 +136,6 @@ class TimeStampedModel(models.Model):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# UNIT MODEL
-#
-# Represents a Civil Defence district unit, e.g. "ALIPURDUAR".
-# This is the organisational container for Volunteers, Equipment, Fleet and
-# Incidents.  Other apps reference it via a ForeignKey to "personnel.Unit".
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-class Unit(TimeStampedModel):
-    """
-    A Civil Defence district / operational unit.
-
-    The 23 districts loaded from the parquet file each become one Unit row.
-    Future units can be added through the admin or management commands.
-
-    Units may form a parent–child tree. A parent Unit In-Charge (for example
-    ``Kolkata, HQ``) owns incidents for their own unit but may dispatch
-    resources and download office-duty CSVs that include every descendant
-    unit. Leaf units (for example ``KOLKATA (CSA)``) stay single-unit scoped.
-    """
-
-    # The official name of the unit as it appears in the source Excel sheet
-    # (e.g. "ALIPURDUAR", "KOLKATA (NSA)").
-    name = models.CharField(
-        _("Unit Name"),
-        max_length=120,
-        unique=True,  # No two units can have the same name.
-        help_text=_("Official district / unit name (e.g. ALIPURDUAR)"),
-    )
-
-    # A human-readable short code used in URLs and reports.
-    # SlugField stores URL-safe strings: lowercase letters, numbers, hyphens.
-    slug = models.SlugField(
-        _("Slug"),
-        max_length=60,
-        unique=True,
-        help_text=_("Auto-generated URL-safe identifier (e.g. alipurduar)"),
-    )
-
-    # Optional free-text description or notes about the unit.
-    description = models.TextField(_("Description"), blank=True, default="")
-
-    # Self-referential FK: a parent unit (e.g. HQ) can manage several child
-    # units. ``related_name="children"`` lets you write ``hq.children.all()``.
-    # PROTECT blocks deleting a parent while children still point at it.
-    # null/blank keep ordinary district units as independent roots.
-    parent = models.ForeignKey(
-        "self",
-        verbose_name=_("Parent unit"),
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="children",
-        help_text=_(
-            "Optional parent. A Unit In-Charge of the parent may use "
-            "resources from this unit and its descendants.",
-        ),
-    )
-
-    class Meta:
-        verbose_name = _("Unit")
-        verbose_name_plural = _("Units")
-        ordering = ["name"]
-
-    def __str__(self) -> str:
-        return self.name
-
-    def managed_unit_ids(self) -> list[int]:
-        """
-        Return this unit's primary key plus every descendant's pk.
-
-        Walks the tree breadth-first so deep nesting (grandchildren, …) works
-        without recursion limits. Leaf units return ``[self.pk]`` only.
-
-        Results are cached (Redis in production, LocMem locally) and invalidated
-        whenever any Unit is saved or deleted — see ``selection_cache``.
-        """
-        from civil_defence_app.personnel.selection_cache import (
-            get_or_set_managed_unit_ids,
-        )
-
-        # Cache the expensive tree walk; compute_fn runs only on miss.
-        return get_or_set_managed_unit_ids(self.pk, self._compute_managed_unit_ids)
-
-    def _compute_managed_unit_ids(self) -> list[int]:
-        """Uncached BFS walk used by :meth:`managed_unit_ids` on cache miss."""
-        # Start with ourselves — the owning / "home" unit is always in scope.
-        ids: list[int] = [self.pk]
-        seen = {self.pk}
-        # ``frontier`` is the set of parents whose children we have not
-        # expanded yet. Each loop replaces it with the next generation.
-        frontier = [self.pk]
-        while frontier:
-            children = list(
-                Unit.objects.filter(parent_id__in=frontier)
-                .exclude(pk__in=seen)
-                .values_list("pk", flat=True),
-            )
-            if not children:
-                break
-            ids.extend(children)
-            seen.update(children)
-            frontier = children
-        return ids
-
-    def managed_units(self):
-        """
-        QuerySet of this unit and all descendants, ordered by name.
-
-        Use this for form querysets (volunteers, equipment, vehicles) and for
-        combined office-duty CSV generation.
-        """
-        return Unit.objects.filter(pk__in=self.managed_unit_ids()).order_by("name")
-
-    def clean(self):
-        """
-        Reject parent links that would create a cycle in the unit tree.
-
-        Django calls ``clean()`` from ModelForms and ``full_clean()``. Admin
-        saves go through this path, so a mistaken HQ → CSA → HQ loop is
-        blocked before it reaches the database.
-        """
-        super().clean()
-        if self.parent_id is None:
-            return
-        # A unit cannot be its own parent.
-        if self.pk is not None and self.parent_id == self.pk:
-            raise ValidationError({"parent": _("A unit cannot be its own parent.")})
-        # Walk upward from the chosen parent. If we ever meet ``self``, the
-        # new link would close a cycle (e.g. making an ancestor a child).
-        ancestor = self.parent
-        guard = 0
-        while ancestor is not None:
-            if self.pk is not None and ancestor.pk == self.pk:
-                raise ValidationError(
-                    {
-                        "parent": _(
-                            "Cannot set parent: that unit is already a "
-                            "descendant of this unit.",
-                        ),
-                    },
-                )
-            ancestor = ancestor.parent
-            # Hard stop against corrupt existing data with a pre-existing cycle.
-            guard += 1
-            if guard > 100:
-                raise ValidationError(
-                    {"parent": _("Unit parent chain is too deep or cyclic.")},
-                )
-
-
-# ─────────────────────────────────────────────────────────────────────────────
 # VOLUNTEER MODEL
 #
 # Maps 1:1 to a row in civil_defence_raw.parquet.
@@ -319,7 +164,7 @@ class Volunteer(TimeStampedModel):
     # on_delete=PROTECT prevents accidentally deleting a Unit that still has
     # volunteers attached.
     unit = models.ForeignKey(
-        "personnel.Unit",
+        "units.Unit",
         verbose_name=_("Unit"),
         on_delete=models.PROTECT,
         related_name="volunteers",
@@ -638,7 +483,7 @@ class Soi(TimeStampedModel):
     # Every SOI is posted to exactly one Unit (district / HQ child). PROTECT
     # stops accidental Unit deletion while SOIs still reference it.
     unit = models.ForeignKey(
-        "personnel.Unit",
+        "units.Unit",
         verbose_name=_("Unit"),
         on_delete=models.PROTECT,
         related_name="sois",
@@ -753,7 +598,7 @@ class Soi(TimeStampedModel):
         if self.user_id is None:
             return
         # Import lazily to avoid circular imports at module load time
-        # (users.models already FKs personnel.Unit).
+        # (users.models already FKs units.Unit).
         from civil_defence_app.users.models import UserRole
 
         role = getattr(self.user, "role", None)
@@ -893,7 +738,7 @@ class OfficeDutyMonthSubmission(TimeStampedModel):
     """
 
     unit = models.ForeignKey(
-        "personnel.Unit",
+        "units.Unit",
         verbose_name=_("Unit"),
         on_delete=models.CASCADE,
         related_name="office_duty_month_submissions",

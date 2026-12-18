@@ -226,7 +226,7 @@ class Equipment(TimeStampedModel):
 
     # Which district unit owns / holds this equipment.
     unit = models.ForeignKey(
-        "personnel.Unit",
+        "units.Unit",
         verbose_name=_("Assigned Unit"),
         on_delete=models.PROTECT,
         related_name="equipment_items",

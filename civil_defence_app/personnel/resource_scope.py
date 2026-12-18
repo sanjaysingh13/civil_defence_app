@@ -13,7 +13,7 @@ from django.db.models import QuerySet
 
 from civil_defence_app.equipment.models import Equipment
 from civil_defence_app.fleet.models import Vehicle
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.units.models import Unit
 from civil_defence_app.personnel.volunteer_scope import is_volunteer_selection_admin
 
 

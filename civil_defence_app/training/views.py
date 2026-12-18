@@ -302,7 +302,7 @@ class TrainingInstanceListView(LoginRequiredMixin, ListView):
         context["trainings"] = Training.objects.order_by("name")
         context["selected_training"] = self.training_id
         context["selected_unit"] = self.unit_id
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
 
         context["units"] = Unit.objects.order_by("name")
         context["is_admin"] = _is_admin(self.request.user)
@@ -675,7 +675,7 @@ class TrainingCoverageSummaryView(LoginRequiredMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
 
         units = (
             Unit.objects.annotate(
@@ -735,7 +735,7 @@ class TrainingUnitSummaryView(LoginRequiredMixin, UserPassesTestMixin, TemplateV
 
     def setup(self, request, *args, **kwargs):
         super().setup(request, *args, **kwargs)
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
 
         self.unit = get_object_or_404(Unit, pk=kwargs["unit_pk"])
 
@@ -752,7 +752,7 @@ class TrainingUnitSummaryView(LoginRequiredMixin, UserPassesTestMixin, TemplateV
         context = super().get_context_data(**kwargs)
         context["unit"] = self.unit
 
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
 
         context["all_units"] = Unit.objects.order_by("name")
 

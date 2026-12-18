@@ -83,7 +83,7 @@ class User(AbstractUser):
     # unit assignment and the field becomes NULL.
     # null=True + blank=True → optional; Admin accounts don't need a unit.
     unit = models.ForeignKey(
-        "personnel.Unit",
+        "units.Unit",
         verbose_name=_("Assigned Unit"),
         on_delete=models.SET_NULL,
         null=True,

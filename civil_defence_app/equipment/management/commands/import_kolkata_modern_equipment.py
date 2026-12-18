@@ -29,7 +29,7 @@ from civil_defence_app.equipment.management.commands.seed_equipment import (
 from civil_defence_app.equipment.models import Equipment, EquipmentStatus, EquipmentType
 from civil_defence_app.equipment.models import first_maintenance_due_date
 from civil_defence_app.fleet.models import Vehicle, VehicleStatus, VehicleType
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.units.models import Unit
 
 HQ_UNIT_NAME = "HQ-Unit, Kolkata"
 YELLOW_RGB = "FFFFFF00"

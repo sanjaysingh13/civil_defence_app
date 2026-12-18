@@ -206,7 +206,7 @@ class TrainingInstance(TimeStampedModel):
     # Which unit/district organised this batch?
     # String reference avoids a circular import between apps.
     unit = models.ForeignKey(
-        "personnel.Unit",
+        "units.Unit",
         verbose_name=_("Organising Unit"),
         on_delete=models.SET_NULL,
         null=True,
@@ -485,7 +485,7 @@ class AwarenessProgramme(TimeStampedModel):
     """
 
     unit = models.ForeignKey(
-        "personnel.Unit",
+        "units.Unit",
         verbose_name=_("Unit"),
         on_delete=models.PROTECT,
         related_name="awareness_programmes",

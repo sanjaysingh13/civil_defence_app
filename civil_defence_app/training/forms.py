@@ -17,7 +17,7 @@ from django.forms import inlineformset_factory
 from django.utils.translation import gettext_lazy as _
 
 from civil_defence_app.personnel.models import Soi
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.units.models import Unit
 from civil_defence_app.personnel.models import Volunteer
 from civil_defence_app.personnel.soi_scope import soi_autocomplete_label
 from civil_defence_app.personnel.soi_scope import soi_scope_shows_unit

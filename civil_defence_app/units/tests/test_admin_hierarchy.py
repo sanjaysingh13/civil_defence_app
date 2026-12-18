@@ -5,12 +5,12 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 
 from civil_defence_app.incidents.tests.factories import UnitFactory
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.units.models import Unit
 
 User = get_user_model()
 
-HIERARCHY_URL = reverse("admin:personnel_unit_manage_hierarchy")
-CHANGELIST_URL = reverse("admin:personnel_unit_changelist")
+HIERARCHY_URL = reverse("admin:units_unit_manage_hierarchy")
+CHANGELIST_URL = reverse("admin:units_unit_changelist")
 
 
 def _staff_client(client):

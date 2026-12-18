@@ -34,7 +34,8 @@ from civil_defence_app.personnel.management.commands.seed_volunteers import (
     normalise_gender,
     parse_date,
 )
-from civil_defence_app.personnel.models import Unit, Volunteer, normalize_aadhaar
+from civil_defence_app.units.models import Unit
+from civil_defence_app.personnel.models import Volunteer, normalize_aadhaar
 from civil_defence_app.training.models import Training, TrainingAttendance, TrainingInstance
 from civil_defence_app.training.parsers import canonical_training_specs
 

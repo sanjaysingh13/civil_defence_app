@@ -1,7 +1,7 @@
 {% extends "admin/base_site.html" %}
 {% load i18n static %}
 
-{#
+<!--
   Dedicated Unit admin page for parent/child links.
 
   Layout:
@@ -9,7 +9,7 @@
     - Two side-by-side listboxes (parent | child)
     - Set parent / Remove parent submit buttons
     - Table of relationships that already exist
-#}
+-->
 
 {% block breadcrumbs %}
   <div class="breadcrumbs">
@@ -32,7 +32,6 @@
     {% endblocktranslate %}
   </p>
 
-  {# Non-field / form-level errors from UnitHierarchyForm.clean(). #}
   {% if form.non_field_errors %}
     <p class="errornote">{{ form.non_field_errors }}</p>
   {% endif %}
@@ -64,10 +63,6 @@
     </div>
 
     <div style="display:flex; flex-wrap:wrap; gap:0.75rem; margin-bottom:2rem;">
-      {#
-        Submit buttons named ``action`` with values ``set`` / ``remove``.
-        Only the clicked button is posted; the admin view reads that value.
-      #}
       <button type="submit" name="action" value="set" class="default" style="padding:0.5rem 1.2rem;">
         {% translate "Set parent" %}
       </button>
@@ -93,10 +88,10 @@
         {% for unit in existing_links %}
           <tr class="{% cycle 'row1' 'row2' %}">
             <td>
-              <a href="{% url 'admin:personnel_unit_change' unit.parent_id %}">{{ unit.parent.name }}</a>
+              <a href="{% url 'admin:units_unit_change' unit.parent_id %}">{{ unit.parent.name }}</a>
             </td>
             <td>
-              <a href="{% url 'admin:personnel_unit_change' unit.pk %}">{{ unit.name }}</a>
+              <a href="{% url 'admin:units_unit_change' unit.pk %}">{{ unit.name }}</a>
             </td>
           </tr>
         {% endfor %}

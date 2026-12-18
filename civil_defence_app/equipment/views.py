@@ -91,7 +91,7 @@ class EquipmentListView(LoginRequiredMixin, ListView):
         context["selected_functional"] = self.functional
         context["category_choices"] = EquipmentCategory.choices
         context["status_choices"] = EquipmentStatus.choices
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
 
         context["units"] = Unit.objects.order_by("name")
         user = self.request.user
@@ -357,7 +357,7 @@ class EquipmentInventorySummaryView(LoginRequiredMixin, TemplateView):
         # Never-inspected items (no logs / null last_check_date) are NOT overdue
         # by default; they get a scheduled first next_due_date instead.
 
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
 
         overdue_condition = Q(equipment_items__is_functional=True) & Q(
             equipment_items__next_due_date__lt=today,
@@ -414,7 +414,7 @@ class EquipmentInventoryByUnitView(LoginRequiredMixin, TemplateView):
     def get(self, request, *args, **kwargs):
         # Resolve the Unit object or return 404 if the PK doesn't exist.
         # We import here to avoid circular imports at module level.
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
 
         self.unit = get_object_or_404(Unit, pk=kwargs["unit_pk"])
         return super().get(request, *args, **kwargs)
@@ -480,7 +480,7 @@ class EquipmentInventoryByUnitView(LoginRequiredMixin, TemplateView):
         ).count()
 
         # For the Admin to see all units for navigation.
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
 
         context["all_units"] = Unit.objects.order_by("name")
 
@@ -511,7 +511,7 @@ class EquipmentMaintenanceByUnitView(LoginRequiredMixin, ListView):
     paginate_by = 50
 
     def get(self, request, *args, **kwargs):
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
 
         self.unit = get_object_or_404(Unit, pk=kwargs["unit_pk"])
         return super().get(request, *args, **kwargs)
@@ -531,7 +531,7 @@ class EquipmentMaintenanceByUnitView(LoginRequiredMixin, ListView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["unit"] = self.unit
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
 
         context["all_units"] = Unit.objects.order_by("name")
         return context
@@ -608,7 +608,7 @@ class EquipmentOverdueView(LoginRequiredMixin, ListView):
         context["is_admin"] = is_admin
 
         if is_admin:
-            from civil_defence_app.personnel.models import Unit
+            from civil_defence_app.units.models import Unit
 
             context["all_units"] = Unit.objects.order_by("name")
             context["selected_unit"] = getattr(self, "unit_filter", "")

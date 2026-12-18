@@ -117,7 +117,7 @@ class Incident(TimeStampedModel):
 
     # The unit that is handling this incident.
     unit = models.ForeignKey(
-        "personnel.Unit",
+        "units.Unit",
         verbose_name=_("Handling Unit"),
         on_delete=models.PROTECT,
         related_name="incidents",

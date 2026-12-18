@@ -38,7 +38,8 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Q
 
 from civil_defence_app.personnel.merge_volunteers import run_merge
-from civil_defence_app.personnel.models import Unit, Volunteer
+from civil_defence_app.units.models import Unit
+from civil_defence_app.personnel.models import Volunteer
 
 
 class Command(BaseCommand):

@@ -45,7 +45,7 @@ from django.core.management.base import BaseCommand
 
 from civil_defence_app.fleet.models import Vehicle, VehicleStatus, VehicleType
 from civil_defence_app.personnel.district_maps import UNIT_NAME_MAP
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.units.models import Unit
 
 
 # ─────────────────────────────────────────────────────────────────────────────

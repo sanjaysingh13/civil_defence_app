@@ -14,7 +14,7 @@ from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 
 from civil_defence_app.equipment.models import Equipment
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.units.models import Unit
 from civil_defence_app.personnel.models import Volunteer
 from civil_defence_app.personnel.resource_scope import functional_equipment_queryset
 from civil_defence_app.personnel.volunteer_scope import volunteer_name_order

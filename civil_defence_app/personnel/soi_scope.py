@@ -13,7 +13,7 @@ from __future__ import annotations
 from django.db.models import QuerySet
 
 from civil_defence_app.personnel.models import Soi
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.units.models import Unit
 from civil_defence_app.personnel.volunteer_scope import can_search_volunteers_for_selection
 from civil_defence_app.personnel.volunteer_scope import is_volunteer_selection_admin
 from civil_defence_app.personnel.volunteer_scope import volunteer_scope_shows_unit

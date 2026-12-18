@@ -4,7 +4,7 @@ import pytest
 from django.core.exceptions import ValidationError
 
 from civil_defence_app.incidents.tests.factories import UnitFactory
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.units.models import Unit
 
 
 @pytest.mark.django_db

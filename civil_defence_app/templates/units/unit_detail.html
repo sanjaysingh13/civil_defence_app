@@ -1,0 +1,350 @@
+{% extends "base.html" %}
+{% comment %}
+unit_detail.html — Cross-domain dashboard for one Civil Defence unit.
+
+Context from UnitDetailView:
+  unit / object — Unit instance
+  dashboard — nested aggregations (personnel, incidents, equipment, …)
+  *_chart_json — JSON strings for Chart.js (also embedded via json_script)
+{% endcomment %}
+
+{% block title %}{{ unit.name }} — Unit Dashboard{% endblock title %}
+
+{% block content %}
+<div class="container-fluid py-4">
+
+  {# ── Breadcrumb ─────────────────────────────────────────────────────────── #}
+  <nav aria-label="breadcrumb" class="mb-3">
+    <ol class="breadcrumb">
+      <li class="breadcrumb-item"><a href="{% url 'home' %}">Home</a></li>
+      <li class="breadcrumb-item"><a href="{% url 'units:unit-list' %}">Units</a></li>
+      <li class="breadcrumb-item active">{{ unit.name }}</li>
+    </ol>
+  </nav>
+
+  {# ── Header / metadata ──────────────────────────────────────────────────── #}
+  <div class="card shadow-sm mb-4">
+    <div class="card-header bg-dark text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <h4 class="mb-0 fw-bold">{{ unit.name }}</h4>
+      <div class="d-flex flex-wrap gap-2">
+        <span class="badge bg-primary">Volunteers {{ dashboard.personnel.volunteer_total }}</span>
+        <span class="badge bg-info text-dark">SOIs {{ dashboard.personnel.soi_total }}</span>
+        <span class="badge bg-secondary">Equipment {{ dashboard.equipment.total }}</span>
+        <span class="badge bg-secondary">Vehicles {{ dashboard.vehicles.total }}</span>
+      </div>
+    </div>
+    <div class="card-body">
+      <dl class="row mb-0">
+        <dt class="col-sm-3">Slug</dt>
+        <dd class="col-sm-9"><code>{{ unit.slug }}</code></dd>
+
+        <dt class="col-sm-3">Parent</dt>
+        <dd class="col-sm-9">
+          {% if unit.parent %}
+            <a href="{% url 'units:unit-detail' unit.parent.pk %}">{{ unit.parent.name }}</a>
+          {% else %}
+            —
+          {% endif %}
+        </dd>
+
+        <dt class="col-sm-3">Description</dt>
+        <dd class="col-sm-9">{{ unit.description|default:"—" }}</dd>
+
+        <dt class="col-sm-3">Created</dt>
+        <dd class="col-sm-9">{{ unit.created_at|date:"d M Y, H:i" }}</dd>
+      </dl>
+    </div>
+  </div>
+
+  {# ── Personnel summary (not the full roster) ────────────────────────────── #}
+  <div class="row g-3 mb-4">
+    <div class="col-md-6">
+      <div class="card shadow-sm h-100">
+        <div class="card-header fw-semibold d-flex justify-content-between align-items-center">
+          <span>Volunteers</span>
+          <a class="btn btn-sm btn-outline-primary"
+             href="{% url 'personnel:volunteer-list' %}?unit={{ unit.pk }}">View roster</a>
+        </div>
+        <div class="card-body">
+          <p class="display-6 mb-2">{{ dashboard.personnel.volunteer_total }}</p>
+          <p class="text-muted small mb-2">Active volunteers in this unit</p>
+          <ul class="list-unstyled mb-0 small">
+            {% for g in dashboard.personnel.volunteer_by_gender %}
+              <li>{{ g.label }}: <strong>{{ g.count }}</strong></li>
+            {% endfor %}
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-6">
+      <div class="card shadow-sm h-100">
+        <div class="card-header fw-semibold d-flex justify-content-between align-items-center">
+          <span>SOIs</span>
+          <a class="btn btn-sm btn-outline-primary"
+             href="{% url 'personnel:soi-list' %}?unit={{ unit.pk }}">View roster</a>
+        </div>
+        <div class="card-body">
+          <p class="display-6 mb-2">{{ dashboard.personnel.soi_total }}</p>
+          <p class="text-muted small mb-0">Active Staff-officers Cum Instructors</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {# ── Incidents (12 months dual-axis) ────────────────────────────────────── #}
+  <div class="card shadow-sm mb-4">
+    <div class="card-header fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span>Incidents — last 12 months</span>
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <span class="badge bg-dark">{{ dashboard.incidents.total_incidents }} incidents</span>
+        <span class="badge bg-secondary">{{ dashboard.incidents.total_deployed }} deployed</span>
+        <a class="btn btn-sm btn-outline-secondary"
+           href="{% url 'incidents:incident-list' %}?unit={{ unit.pk }}">Open list</a>
+      </div>
+    </div>
+    <div class="card-body">
+      <canvas id="incidentsChart" height="100" aria-label="Incidents chart"></canvas>
+    </div>
+  </div>
+
+  {# ── Equipment by category ──────────────────────────────────────────────── #}
+  <div class="card shadow-sm mb-4">
+    <div class="card-header fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span>Equipment by category</span>
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <span class="badge bg-success">Functional {{ dashboard.equipment.functional }}</span>
+        <span class="badge bg-warning text-dark">Non-functional {{ dashboard.equipment.non_functional }}</span>
+        <a class="btn btn-sm btn-outline-secondary"
+           href="{% url 'equipment:unit-inventory' unit.pk %}">Inventory</a>
+      </div>
+    </div>
+    <div class="card-body">
+      <div class="row">
+        <div class="col-lg-7">
+          <canvas id="equipmentChart" height="140" aria-label="Equipment chart"></canvas>
+        </div>
+        <div class="col-lg-5">
+          <div class="table-responsive">
+            <table class="table table-sm table-bordered mb-0">
+              <thead class="table-light">
+                <tr><th>Category</th><th class="text-end">Count</th></tr>
+              </thead>
+              <tbody>
+                {% for c in dashboard.equipment.categories %}
+                  <tr>
+                    <td>{{ c.label }}</td>
+                    <td class="text-end">{{ c.count }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {# ── Trainings organised (12 months dual-axis) ──────────────────────────── #}
+  <div class="card shadow-sm mb-4">
+    <div class="card-header fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span>Trainings organised — last 12 months</span>
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <span class="badge bg-dark">{{ dashboard.trainings.total_instances }} batches</span>
+        <span class="badge bg-secondary">{{ dashboard.trainings.total_trainees }} trainees</span>
+        <a class="btn btn-sm btn-outline-secondary"
+           href="{% url 'training:instance-list' %}?unit={{ unit.pk }}">Open batches</a>
+      </div>
+    </div>
+    <div class="card-body">
+      <canvas id="trainingsChart" height="100" aria-label="Trainings chart"></canvas>
+      <p class="text-muted small mb-0 mt-2">
+        Trainees = volunteer attendances + SOI attendances for batches organised by this unit.
+      </p>
+    </div>
+  </div>
+
+  {# ── Vehicles summary ───────────────────────────────────────────────────── #}
+  <div class="card shadow-sm mb-4">
+    <div class="card-header fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span>Vehicles summary</span>
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <span class="badge bg-dark">{{ dashboard.vehicles.total }} total</span>
+        <a class="btn btn-sm btn-outline-secondary"
+           href="{% url 'fleet:vehicle-list' %}?unit={{ unit.pk }}">Open fleet</a>
+      </div>
+    </div>
+    <div class="card-body">
+      <div class="row g-3">
+        <div class="col-lg-6">
+          <h6 class="fw-semibold">By type</h6>
+          <canvas id="vehiclesTypeChart" height="140" aria-label="Vehicles by type"></canvas>
+        </div>
+        <div class="col-lg-6">
+          <h6 class="fw-semibold">By status</h6>
+          <canvas id="vehiclesStatusChart" height="140" aria-label="Vehicles by status"></canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {# ── Bandobust (12 months dual-axis) ────────────────────────────────────── #}
+  <div class="card shadow-sm mb-4">
+    <div class="card-header fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span>Bandobust — last 12 months</span>
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <span class="badge bg-dark">{{ dashboard.bandobust.total_duties }} duties</span>
+        <span class="badge bg-secondary">{{ dashboard.bandobust.total_deployed }} deployed</span>
+        <a class="btn btn-sm btn-outline-secondary"
+           href="{% url 'bandobust:bandobust-list' %}?unit={{ unit.pk }}">Open list</a>
+      </div>
+    </div>
+    <div class="card-body">
+      <canvas id="bandobustChart" height="100" aria-label="Bandobust chart"></canvas>
+    </div>
+  </div>
+
+</div>
+
+{# JSON payloads for Chart.js — json_script escapes safely into <script type="application/json"> #}
+{{ incidents_chart|json_script:"incidents-chart-data" }}
+{{ trainings_chart|json_script:"trainings-chart-data" }}
+{{ equipment_chart|json_script:"equipment-chart-data" }}
+{{ vehicles_chart|json_script:"vehicles-chart-data" }}
+{{ bandobust_chart|json_script:"bandobust-chart-data" }}
+{% endblock content %}
+
+{% block inline_javascript %}
+  {{ block.super }}
+  <!--
+    Chart wiring runs after Chart.js (loaded defer in base.html).
+    DOMContentLoaded is enough because defer scripts run before DOMContentLoaded.
+  -->
+  <script>
+    document.addEventListener("DOMContentLoaded", function () {
+      // Helper: dual-axis bar (left) + line (right) used by incidents / trainings / bandobust.
+      function dualAxisChart(canvasId, labels, leftData, rightData, leftLabel, rightLabel) {
+        var el = document.getElementById(canvasId);
+        if (!el || typeof Chart === "undefined") return;
+        new Chart(el, {
+          data: {
+            labels: labels,
+            datasets: [
+              {
+                type: "bar",
+                label: leftLabel,
+                data: leftData,
+                yAxisID: "y",
+                backgroundColor: "rgba(13, 110, 253, 0.45)",
+                borderColor: "rgba(13, 110, 253, 1)",
+                borderWidth: 1,
+              },
+              {
+                type: "line",
+                label: rightLabel,
+                data: rightData,
+                yAxisID: "y1",
+                borderColor: "rgba(220, 53, 69, 1)",
+                backgroundColor: "rgba(220, 53, 69, 0.15)",
+                tension: 0.25,
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            interaction: { mode: "index", intersect: false },
+            scales: {
+              y: {
+                type: "linear",
+                position: "left",
+                beginAtZero: true,
+                title: { display: true, text: leftLabel },
+              },
+              y1: {
+                type: "linear",
+                position: "right",
+                beginAtZero: true,
+                grid: { drawOnChartArea: false },
+                title: { display: true, text: rightLabel },
+              },
+            },
+          },
+        });
+      }
+
+      function barChart(canvasId, labels, data, label) {
+        var el = document.getElementById(canvasId);
+        if (!el || typeof Chart === "undefined") return;
+        new Chart(el, {
+          type: "bar",
+          data: {
+            labels: labels,
+            datasets: [{
+              label: label,
+              data: data,
+              backgroundColor: "rgba(25, 135, 84, 0.45)",
+              borderColor: "rgba(25, 135, 84, 1)",
+              borderWidth: 1,
+            }],
+          },
+          options: {
+            responsive: true,
+            scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
+          },
+        });
+      }
+
+      // Parse JSON embedded by Django's json_script filter.
+      function readJson(id) {
+        var node = document.getElementById(id);
+        return node ? JSON.parse(node.textContent) : null;
+      }
+
+      var incidents = readJson("incidents-chart-data");
+      if (incidents) {
+        dualAxisChart(
+          "incidentsChart",
+          incidents.labels,
+          incidents.counts,
+          incidents.deployed,
+          "Incidents",
+          "Personnel deployed"
+        );
+      }
+
+      var trainings = readJson("trainings-chart-data");
+      if (trainings) {
+        dualAxisChart(
+          "trainingsChart",
+          trainings.labels,
+          trainings.counts,
+          trainings.trainees,
+          "Batches",
+          "Trainees"
+        );
+      }
+
+      var equipment = readJson("equipment-chart-data");
+      if (equipment) {
+        barChart("equipmentChart", equipment.labels, equipment.counts, "Items");
+      }
+
+      var vehicles = readJson("vehicles-chart-data");
+      if (vehicles) {
+        barChart("vehiclesTypeChart", vehicles.type_labels, vehicles.type_counts, "By type");
+        barChart("vehiclesStatusChart", vehicles.status_labels, vehicles.status_counts, "By status");
+      }
+
+      var bandobust = readJson("bandobust-chart-data");
+      if (bandobust) {
+        dualAxisChart(
+          "bandobustChart",
+          bandobust.labels,
+          bandobust.counts,
+          bandobust.deployed,
+          "Duties",
+          "Personnel deployed"
+        );
+      }
+    });
+  </script>
+{% endblock inline_javascript %}

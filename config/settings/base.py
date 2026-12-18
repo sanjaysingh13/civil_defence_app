@@ -93,6 +93,8 @@ THIRD_PARTY_APPS = [
 
 LOCAL_APPS = [
     "civil_defence_app.users",
+    # Units before personnel/domain apps that FK to units.Unit.
+    "civil_defence_app.units",
     "civil_defence_app.equipment",
     "civil_defence_app.fleet",
     "civil_defence_app.incidents",

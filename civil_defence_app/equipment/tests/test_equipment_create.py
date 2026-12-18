@@ -13,7 +13,7 @@ from civil_defence_app.equipment.models import EquipmentCategory
 from civil_defence_app.equipment.models import EquipmentStatus
 from civil_defence_app.equipment.models import EquipmentType
 from civil_defence_app.incidents.tests.factories import AdminUserFactory
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.units.models import Unit
 from civil_defence_app.users.tests.factories import UserFactory
 
 pytestmark = pytest.mark.django_db

@@ -5,9 +5,8 @@
 {# then inject a single action button that opens the hierarchy manager. #}
 
 {% block object-tools-items %}
-  {# ``object-tools-items`` is the right-hand button strip ("Add unit", etc.). #}
   <li>
-    <a href="{% url 'admin:personnel_unit_manage_hierarchy' %}" class="historylink">
+    <a href="{% url 'admin:units_unit_manage_hierarchy' %}" class="historylink">
       {% translate "Manage hierarchy" %}
     </a>
   </li>

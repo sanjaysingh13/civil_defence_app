@@ -15,7 +15,7 @@ from __future__ import annotations
 from django.db.models import QuerySet
 from django.db.models.functions import Lower
 
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.units.models import Unit
 from civil_defence_app.personnel.models import Volunteer
 
 # Units whose UIC gets Admin-equivalent statewide selection (people + gear).
