@@ -406,15 +406,17 @@ class EquipmentMaintenanceLog(TimeStampedModel):
 # INCIDENT EQUIPMENT ALLOCATION
 #
 # Links equipment (and a quantity) to a specific Incident.
-# The equipment is 'booked out' for a response and returned after.
+# Closing the incident is treated as everything having come back — we do not
+# track a separate "returned" flag on each allocation row.
 # ─────────────────────────────────────────────────────────────────────────────
 
 class IncidentEquipment(TimeStampedModel):
     """
     Allocation of Equipment to an Incident response.
 
-    Tracks how many units of a piece of equipment were deployed and whether
-    they have been returned.
+    Records which equipment item was deployed and in what quantity.
+    Return status is not tracked: once the incident is closed, equipment is
+    assumed to be back with the unit.
     """
 
     incident = models.ForeignKey(
@@ -435,8 +437,6 @@ class IncidentEquipment(TimeStampedModel):
         _("Quantity Deployed"),
         default=1,
     )
-
-    returned = models.BooleanField(_("Returned"), default=False)
 
     notes = models.TextField(_("Notes"), blank=True, default="")
 

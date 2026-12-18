@@ -199,7 +199,9 @@ class IncidentVehicle(TimeStampedModel):
     """
     Allocation of a Vehicle to an Incident response.
 
-    Tracks dispatch time, return time, and who authorised the deployment.
+    Records when the vehicle was dispatched and who authorised it.
+    Return time is not tracked: once the incident is closed, vehicles are
+    assumed to be back with the unit.
     """
 
     incident = models.ForeignKey(
@@ -216,8 +218,8 @@ class IncidentVehicle(TimeStampedModel):
         related_name="incident_allocations",
     )
 
+    # When the vehicle left for the incident (set at dispatch / edit time).
     dispatched_at = models.DateTimeField(_("Dispatched At"), null=True, blank=True)
-    returned_at   = models.DateTimeField(_("Returned At"),   null=True, blank=True)
 
     driver_name = models.CharField(
         _("Driver Name"),
