@@ -6,11 +6,11 @@
   Civil Defence, WB
 {% endblock title %}
 
-{#
+<!--
   bodyclass is appended onto <body class="..."> in base.html.
   We use "page-home" as a CSS hook so only the homepage can go full-bleed
   (escape the Bootstrap .container that wraps every other page).
-#}
+-->
 {% block bodyclass %}page-home{% endblock bodyclass %}
 
 {% block css %}
@@ -36,12 +36,12 @@
   {# Full-viewport hero. The image is the dominant plane (background), not an inset card. Composition budget: brand · one tagline · one CTA group · one photo. #}
   <section class="home-hero"
            aria-label="Civil Defence West Bengal">
-    {#
+    <!--
       The <img> is position:absolute and covers the section.
       Using a real <img> (not only CSS background) helps accessibility and LCP.
       home-hero.jpg is a web JPEG converted from IMG_0998.HEIC (browsers do not
       reliably display HEIC).
-    #}
+    -->
     <img class="home-hero__photo"
          src="{% static 'images/home-hero.jpg' %}"
          alt="Civil Defence volunteers in a rescue boat on the water"

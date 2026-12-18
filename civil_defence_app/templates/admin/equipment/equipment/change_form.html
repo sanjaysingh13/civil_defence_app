@@ -1,6 +1,6 @@
 {% extends "admin/change_form.html" %}
 
-{#
+<!--
   Asset-tag helper script is inlined here (not via ModelAdmin.Media) because:
   - Media.js is included on every admin view for this model, including the
     changelist, which triggered static() for every list page.
@@ -9,7 +9,7 @@
 
   Inline JS avoids manifest lookup for this small script. The logic only runs on
   add-form pages (see isEquipmentAddPage inside the script).
-#}
+-->
 {% block extrahead %}
   {{ block.super }}
   <script>
