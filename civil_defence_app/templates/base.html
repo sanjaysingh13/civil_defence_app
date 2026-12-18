@@ -60,6 +60,12 @@
               integrity="sha512-i9cEfJwUwViEPFKdC1enz4ZRGBj8YQo6QByFTF92YXHi7waCqyexvRD75S5NVTsSiTv7rKWqG9Y5eFxmRsOn0A=="
               crossorigin="anonymous"
               referrerpolicy="no-referrer"></script>
+      {# Chart.js — used by the Units dashboard (and available site-wide). #}
+      <script defer
+              src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"
+              integrity="sha384-bs/nf9FbdNouRbMiFcrcZfLXYPKiPaGVGplVbv7dLGECccEXDW+S3zjqSKR5ZEaD"
+              crossorigin="anonymous"
+              referrerpolicy="no-referrer"></script>
       <script defer src="{% static 'js/project.js' %}"></script>
     {% endblock javascript %}
   </head>
@@ -95,6 +101,10 @@
                 </li>
                 {% if request.user.is_authenticated %}
                   {% if request.user.is_superuser or request.user.is_admin_role %}
+                    <li class="nav-item">
+                      <a class="nav-link {% if cur_app == 'units' %}active{% endif %}"
+                         href="{% url 'units:unit-list' %}">Units</a>
+                    </li>
                     <li class="nav-item dropdown">
                       <a class="nav-link dropdown-toggle {% if cur_app == 'personnel' %}active{% endif %}"
                          href="#"
@@ -103,13 +113,17 @@
                          aria-expanded="false">Personnel</a>
                       <ul class="dropdown-menu dropdown-menu-dark">
                         <li>
-                          <a class="dropdown-item" href="{% url 'personnel:unit-list' %}">Units / Districts</a>
-                        </li>
-                        <li>
                           <a class="dropdown-item" href="{% url 'personnel:volunteer-list' %}">Volunteers</a>
                         </li>
                         <li>
                           <a class="dropdown-item" href="{% url 'personnel:soi-list' %}">SOIs</a>
+                        </li>
+                        <li>
+                          <hr class="dropdown-divider" />
+                        </li>
+                        <li>
+                          <a class="dropdown-item"
+                             href="{% url 'personnel:volunteer-create' %}">+ Add Volunteer</a>
                         </li>
                         <li>
                           <hr class="dropdown-divider" />
@@ -277,7 +291,7 @@
                         </li>
                         <li>
                           <a class="dropdown-item"
-                             href="{% url 'admin:personnel_unit_changelist' %}">Unit Management</a>
+                             href="{% url 'admin:units_unit_changelist' %}">Unit Management</a>
                         </li>
                         <li>
                           <hr class="dropdown-divider" />
@@ -331,6 +345,10 @@
                         </li>
                       </ul>
                     </li>
+                    <li class="nav-item">
+                      <a class="nav-link {% if cur_app == 'units' %}active{% endif %}"
+                         href="{% url 'units:unit-list' %}">Units</a>
+                    </li>
                     <li class="nav-item dropdown">
                       <a class="nav-link dropdown-toggle {% if cur_app == 'personnel' %}active{% endif %}"
                          href="#"
@@ -339,14 +357,20 @@
                          aria-expanded="false">Personnel</a>
                       <ul class="dropdown-menu dropdown-menu-dark">
                         <li>
-                          <a class="dropdown-item" href="{% url 'personnel:unit-list' %}">Units / Districts</a>
-                        </li>
-                        <li>
                           <a class="dropdown-item" href="{% url 'personnel:volunteer-list' %}">Volunteers</a>
                         </li>
                         <li>
                           <a class="dropdown-item" href="{% url 'personnel:soi-list' %}">SOIs</a>
                         </li>
+                        {% if request.user.unit %}
+                          <li>
+                            <hr class="dropdown-divider" />
+                          </li>
+                          <li>
+                            <a class="dropdown-item"
+                               href="{% url 'personnel:volunteer-create' %}">+ Add Volunteer</a>
+                          </li>
+                        {% endif %}
                         <li>
                           <hr class="dropdown-divider" />
                         </li>

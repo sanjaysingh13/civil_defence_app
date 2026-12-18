@@ -4,14 +4,11 @@ Personnel app URL configuration.
 All URLs defined here are mounted under the "personnel/" prefix in
 config/urls.py and share the namespace "personnel".
 
-Namespace means you refer to these URLs in templates and reverse() calls as
-  "personnel:unit-list"   instead of just   "unit-list"
-which avoids name clashes across apps.
-
-List and detail views are implemented; monthly office-duty CSV routes are under office-duty/.
+Legacy ``/personnel/units/`` paths permanently redirect to the ``units`` app.
 """
 
 from django.urls import path
+from django.views.generic import RedirectView
 
 from . import views
 
@@ -20,14 +17,26 @@ from . import views
 app_name = "personnel"
 
 urlpatterns = [
-    # ── Units ────────────────────────────────────────────────────────────────
-    # GET /personnel/units/            → list all units
-    path("units/", views.UnitListView.as_view(), name="unit-list"),
-    # GET /personnel/units/<pk>/       → detail of one unit with its volunteers
-    path("units/<int:pk>/", views.UnitDetailView.as_view(), name="unit-detail"),
+    # Compat redirects: old /personnel/units/ → /units/
+    path(
+        "units/",
+        RedirectView.as_view(pattern_name="units:unit-list", permanent=True),
+        name="unit-list-redirect",
+    ),
+    path(
+        "units/<int:pk>/",
+        RedirectView.as_view(pattern_name="units:unit-detail", permanent=True),
+        name="unit-detail-redirect",
+    ),
     # ── Volunteers ────────────────────────────────────────────────────────────
     # GET /personnel/volunteers/       → paginated list with search/filter
     path("volunteers/", views.VolunteerListView.as_view(), name="volunteer-list"),
+    # GET/POST /personnel/volunteers/new/ → app-based create (Admin any unit, UIC own)
+    path(
+        "volunteers/new/",
+        views.VolunteerCreateView.as_view(),
+        name="volunteer-create",
+    ),
     # GET /personnel/api/volunteers/search/ → shared autocomplete JSON
     # Must stay before volunteers/<pk>/ so "api" is never treated as a PK.
     path(
@@ -55,6 +64,12 @@ urlpatterns = [
         "volunteers/<int:pk>/",
         views.VolunteerDetailView.as_view(),
         name="volunteer-detail",
+    ),
+    # GET/POST /personnel/volunteers/<pk>/edit/ → app-based update (scoped)
+    path(
+        "volunteers/<int:pk>/edit/",
+        views.VolunteerUpdateView.as_view(),
+        name="volunteer-update",
     ),
     path(
         "volunteers/<int:pk>/deroster/",

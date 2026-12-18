@@ -24,9 +24,9 @@ from django.contrib.auth.mixins import UserPassesTestMixin
 from django.core.exceptions import PermissionDenied
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import EmailMessage
-from django.db.models import Count
+from django.db.models import Exists
+from django.db.models import OuterRef
 from django.db.models import Q
-from django.db.models.functions import Lower
 from django.http import HttpResponse
 from django.http import HttpResponseBadRequest
 from django.http import JsonResponse
@@ -41,6 +41,11 @@ from django.views.generic import ListView
 from django.views.generic import TemplateView
 from django.views.generic import UpdateView
 
+from civil_defence_app.incidents.models import IncidentAssignment
+from civil_defence_app.incidents.models import IncidentAssignmentRole
+from civil_defence_app.incidents.models import IncidentType
+from civil_defence_app.training.models import TrainingAttendance
+from civil_defence_app.training.models import TrainingType
 from civil_defence_app.users.models import UserRole
 
 from .forms import OfficeDutyEmailUICForm
@@ -49,9 +54,9 @@ from .forms import OfficeDutyMonthlyStatusFilterForm
 from .forms import OfficeDutyMonthlyUploadForm
 from .forms import SoiForm
 from .forms import VolunteerDeRosterForm
+from .forms import VolunteerForm
 from .models import OfficeDutyMonthSubmission
 from .models import Soi
-from .models import Unit
 from .models import Volunteer
 from .office_duty_csv import apply_office_duty_csv_upload
 from .office_duty_csv import build_office_duty_template_csv_bytes
@@ -69,6 +74,8 @@ from .volunteer_scope import can_search_volunteers_for_selection
 from .volunteer_scope import is_volunteer_selection_admin
 from .volunteer_scope import search_active_volunteers
 from .volunteer_scope import volunteer_name_order
+from civil_defence_app.units.models import Unit
+
 User = get_user_model()
 
 
@@ -107,50 +114,186 @@ def can_deroster_volunteer(user, volunteer) -> bool:
     )
 
 
+def can_manage_volunteer_roster(user) -> bool:
+    """
+    Return whether ``user`` may open the volunteer create / update forms.
+
+    Statewide operators (application Admin, superuser, CCDTI UIC) may manage
+    any unit. A regular Unit In-Charge needs an assigned unit so the form can
+    pin new rows to that unit. Volunteer-role logins cannot manage the roster.
+    """
+    if is_volunteer_selection_admin(user):
+        return True
+    return bool(
+        getattr(user, "is_authenticated", False)
+        and getattr(user, "is_unit_in_charge", False)
+        and getattr(user, "unit_id", None) is not None,
+    )
+
+
+def can_edit_volunteer(user, volunteer) -> bool:
+    """
+    Return whether ``user`` may edit this volunteer's roster fields.
+
+    Same unit boundary as de-roster: Admin/statewide → any volunteer; UIC →
+    only people posted to ``user.unit``.
+    """
+    if not can_manage_volunteer_roster(user):
+        return False
+    if is_volunteer_selection_admin(user):
+        return True
+    return bool(
+        getattr(user, "unit_id", None) is not None
+        and volunteer.unit_id == user.unit_id,
+    )
+
+
+def can_add_volunteer_to_unit(user, unit) -> bool:
+    """
+    Return whether ``user`` may create a volunteer posted to ``unit``.
+
+    Admin/statewide may pick any unit. A UIC may only add to their own unit
+    (child districts keep their own UIC for local recruiting).
+    """
+    if unit is None or not can_manage_volunteer_roster(user):
+        return False
+    if is_volunteer_selection_admin(user):
+        return True
+    return getattr(user, "unit_id", None) == unit.pk
+
+
+def volunteers_manageable_queryset(user):
+    """
+    Volunteers the operator may update (includes inactive / de-rostered rows).
+
+    List/detail remain readable more widely; create/update must not leak a
+    foreign-unit PK through a forged URL.
+    """
+    base = Volunteer.objects.select_related("unit")
+    if is_volunteer_selection_admin(user):
+        return base
+    if (
+        getattr(user, "is_unit_in_charge", False)
+        and getattr(user, "unit_id", None) is not None
+    ):
+        return base.filter(unit_id=user.unit_id)
+    return Volunteer.objects.none()
+
+
 # ─────────────────────────────────────────────────────────────────────────────
-# UNIT VIEWS
+# VOLUNTEER LIST — incident / training text search
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-class UnitListView(LoginRequiredMixin, ListView):
+def choice_codes_containing(choices, text: str) -> list[str]:
     """
-    Displays all 23 Civil Defence units as a sortable table.
-    Annotates each unit with its active volunteer count so we can show it
-    in the table without an extra query per row.
+    Return the stored codes of a Django TextChoices list that mention ``text``.
+
+    Roles and types are saved as short codes (``SCUBA_DIVER``, ``FLOOD``),
+    while the page shows the human label ("Scuba Diver", "Flood"). A search
+    for "diver" has to hit both the code and the label, and underscores in
+    the code are treated as spaces so "scuba diver" still matches
+    ``SCUBA_DIVER``.
     """
-
-    model = Unit
-    template_name = "personnel/unit_list.html"
-    context_object_name = "units"
-
-    def get_queryset(self):
-        # annotate() adds a computed field (volunteer_count) to each object.
-        # Count('volunteers') counts rows in the related Volunteer table for
-        # each Unit.  filter(volunteers__is_active=True) restricts the count
-        # to active volunteers only.
-        return Unit.objects.annotate(
-            volunteer_count=Count("volunteers", filter=Q(volunteers__is_active=True))
-        ).order_by("name")
-
-
-class UnitDetailView(LoginRequiredMixin, DetailView):
-    """
-    Detail page for a single Unit: shows metadata plus a paginated
-    table of its volunteers.
-    """
-
-    model = Unit
-    template_name = "personnel/unit_detail.html"
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        # Pass the unit's active volunteers to the template.
-        # Alphabetical by display name (case-insensitive) so "amit" and "Amit"
-        # sort together; serial_no stays a display column only.
-        context["volunteers"] = self.object.volunteers.filter(is_active=True).order_by(
-            Lower("name"),
+    # casefold() is the Unicode-aware form of lowercasing, so "Diver" and
+    # "diver" compare as the same letters.
+    needle = text.casefold()
+    matched_codes: list[str] = []
+    for code, label in choices:
+        # Three haystacks cover: the raw code, the code with spaces, and the
+        # label operators actually read on incident and training screens.
+        haystacks = (
+            str(code).casefold(),
+            str(code).replace("_", " ").casefold(),
+            str(label).casefold(),
         )
-        return context
+        if any(needle in haystack for haystack in haystacks):
+            matched_codes.append(code)
+    return matched_codes
+
+
+def filter_volunteers_by_incident_or_training(queryset, text: str):
+    """
+    Keep volunteers whose own incidents or training mention ``text``.
+
+    "Own" means the volunteer was assigned to that incident, attended that
+    training batch, or the words sit in the raw basic / special training
+    text stored on the volunteer row (the import trail, which often has no
+    separate attendance row yet).
+
+    ``Exists`` subqueries answer "is there at least one matching row?" without
+    joining those rows onto the volunteer list. A join would repeat a
+    volunteer once per matching incident and break pagination counts.
+    """
+    needle = (text or "").strip()
+    if not needle:
+        return queryset
+
+    # Incident side: the assignment row (role + notes) and the incident the
+    # volunteer was actually sent to (title, narrative, place, type).
+    incident_match = (
+        Q(notes__icontains=needle)
+        | Q(incident__title__icontains=needle)
+        | Q(incident__description__icontains=needle)
+        | Q(incident__location_text__icontains=needle)
+        | Q(incident__final_report__icontains=needle)
+        | Q(incident__incident_number__icontains=needle)
+    )
+    role_codes = choice_codes_containing(IncidentAssignmentRole.choices, needle)
+    if role_codes:
+        incident_match |= Q(role__in=role_codes)
+    incident_type_codes = choice_codes_containing(IncidentType.choices, needle)
+    if incident_type_codes:
+        incident_match |= Q(incident__incident_type__in=incident_type_codes)
+
+    # OuterRef("pk") points at the Volunteer row currently being tested, so
+    # the subquery only looks at that person's assignments.
+    has_matching_incident = IncidentAssignment.objects.filter(
+        volunteer_id=OuterRef("pk"),
+    ).filter(incident_match)
+
+    # Training side: attendance notes, the batch (venue, instructor, notes),
+    # and the programme (name, description, type). Syllabus subjects are a
+    # separate Exists below: folding them into this OR would inner-join the
+    # syllabus table and hide a matching programme that has no syllabus rows.
+    training_match = (
+        Q(notes__icontains=needle)
+        | Q(training_instance__notes__icontains=needle)
+        | Q(training_instance__location__icontains=needle)
+        | Q(training_instance__instructor__icontains=needle)
+        | Q(training_instance__batch_no__icontains=needle)
+        | Q(training_instance__training__name__icontains=needle)
+        | Q(training_instance__training__description__icontains=needle)
+        | Q(training_instance__training__objective__icontains=needle)
+    )
+    training_type_codes = choice_codes_containing(TrainingType.choices, needle)
+    if training_type_codes:
+        training_match |= Q(
+            training_instance__training__training_type__in=training_type_codes,
+        )
+
+    has_matching_training = TrainingAttendance.objects.filter(
+        volunteer_id=OuterRef("pk"),
+    ).filter(training_match)
+
+    # A syllabus line such as "Scuba diver practical" counts even when the
+    # programme title itself does not contain the search text.
+    has_matching_syllabus = TrainingAttendance.objects.filter(
+        volunteer_id=OuterRef("pk"),
+        training_instance__training__syllabus_items__subject__icontains=needle,
+    )
+
+    # Raw training paragraphs live on Volunteer itself, not on an attendance row.
+    raw_training_text = Q(special_training_details__icontains=needle) | Q(
+        basic_training_details__icontains=needle,
+    )
+
+    return queryset.filter(
+        Exists(has_matching_incident)
+        | Exists(has_matching_training)
+        | Exists(has_matching_syllabus)
+        | raw_training_text,
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -163,9 +306,10 @@ class VolunteerListView(LoginRequiredMixin, ListView):
     Paginated, searchable, filterable table of all volunteers.
 
     Supported GET parameters:
-      ?q=<name>      — case-insensitive name search
-      ?unit=<id>     — filter to a specific unit
-      ?gender=<M|F>  — filter by gender
+      ?q=<name>           — case-insensitive name search
+      ?experience=<text>  — volunteers with this text in an incident or training
+      ?unit=<id>          — filter to a specific unit
+      ?gender=<M|F>       — filter by gender
     """
 
     model = Volunteer
@@ -183,11 +327,16 @@ class VolunteerListView(LoginRequiredMixin, ListView):
         )
 
         self.q = self.request.GET.get("q", "").strip()
+        # Free-text search across incidents this volunteer worked and training
+        # they attended (role labels, titles, notes, programme names, …).
+        self.experience = self.request.GET.get("experience", "").strip()
         self.unit_id = self.request.GET.get("unit", "").strip()
         self.gender = self.request.GET.get("gender", "").strip()
 
         if self.q:
             qs = qs.filter(name__icontains=self.q)
+        if self.experience:
+            qs = filter_volunteers_by_incident_or_training(qs, self.experience)
         if self.unit_id:
             qs = qs.filter(unit_id=self.unit_id)
         if self.gender:
@@ -200,10 +349,13 @@ class VolunteerListView(LoginRequiredMixin, ListView):
         # Pass filter state back so the template can pre-fill the form
         # and build correct pagination URLs that preserve the filters.
         context["q"] = self.q
+        context["experience"] = self.experience
         context["selected_unit"] = self.unit_id
         context["selected_gender"] = self.gender
         context["units"] = Unit.objects.order_by("name")
         context["total_count"] = self.get_queryset().count()
+        # Add-volunteer button: Admin / UIC with a unit; hidden for volunteer-role.
+        context["can_manage"] = can_manage_volunteer_roster(self.request.user)
         return context
 
 
@@ -211,9 +363,10 @@ class VolunteerDetailView(LoginRequiredMixin, DetailView):
     """
     Full detail card for a single Volunteer.
 
-    Adds a combined service log: incident deployments (experience only),
-    monthly Office/QRT CSV duty, and Bandobust date ranges. Year totals for
-    days served use Office + QRT + Bandobust only.
+    Adds a combined service log: incident duty periods (QRT experience and
+    extraordinary wage days), monthly Office/QRT CSV duty, Bandobust ranges,
+    and Training attendance. Year totals for days served use Office + QRT +
+    Bandobust + Training + Extraordinary.
     """
 
     model = Volunteer
@@ -228,6 +381,7 @@ class VolunteerDetailView(LoginRequiredMixin, DetailView):
             "training_attendances__enrolled_by",
             "incident_assignments__incident",
             "incident_assignments__assigned_by",
+            "incident_assignments__periods",
             "office_duty_months__recorded_by",
             "bandobust_assignments__bandobust",
             "bandobust_assignments__assigned_by",
@@ -244,6 +398,8 @@ class VolunteerDetailView(LoginRequiredMixin, DetailView):
             self.request.user,
             vol,
         )
+        # Edit roster fields (name, contact, IDs, …) — same unit gate as create.
+        context["can_edit_volunteer"] = can_edit_volunteer(self.request.user, vol)
         return context
 
 
@@ -320,6 +476,99 @@ class VolunteerReinstateView(LoginRequiredMixin, View):
             f"{volunteer.name} has been reinstated to the active roster.",
         )
         return redirect("personnel:volunteer-detail", pk=volunteer.pk)
+
+
+class VolunteerCreateView(LoginRequiredMixin, UserPassesTestMixin, CreateView):
+    """
+    Create a new volunteer roster row from the app (not Django admin).
+
+    Admin / statewide UIC may post to any unit. A regular UIC is pinned to
+    ``user.unit`` by VolunteerForm. New rows start ``is_active=True``.
+    """
+
+    model = Volunteer
+    form_class = VolunteerForm
+    template_name = "personnel/volunteer_form.html"
+
+    def test_func(self) -> bool:
+        return can_manage_volunteer_roster(self.request.user)
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        # Pass the operator so the unit queryset cannot include foreign units.
+        kwargs["user"] = self.request.user
+        return kwargs
+
+    def get_initial(self):
+        """
+        Pre-select unit: UIC → their unit; Admin may pass ``?unit=<pk>``.
+        """
+        initial = super().get_initial()
+        user = self.request.user
+        if not is_volunteer_selection_admin(user) and getattr(user, "unit", None):
+            initial["unit"] = user.unit
+            return initial
+        # Admin / CCDTI: optional deep-link from a unit detail page.
+        unit_pk = self.request.GET.get("unit", "").strip()
+        if unit_pk.isdigit():
+            initial["unit"] = unit_pk
+        return initial
+
+    def form_valid(self, form):
+        messages.success(
+            self.request,
+            f"Volunteer “{form.instance.name}” added to {form.instance.unit.name}.",
+        )
+        return super().form_valid(form)
+
+    def get_success_url(self):
+        return reverse("personnel:volunteer-detail", kwargs={"pk": self.object.pk})
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["is_create"] = True
+        return context
+
+
+class VolunteerUpdateView(LoginRequiredMixin, UserPassesTestMixin, UpdateView):
+    """
+    Edit an existing volunteer that falls inside the operator's unit scope.
+
+    Inactive / de-rostered rows remain editable so contact details can be
+    corrected without reinstating them first.
+    """
+
+    model = Volunteer
+    form_class = VolunteerForm
+    template_name = "personnel/volunteer_form.html"
+    context_object_name = "volunteer"
+
+    def test_func(self) -> bool:
+        return can_manage_volunteer_roster(self.request.user)
+
+    def get_queryset(self):
+        # Scoped queryset → forged PK for another unit is HTTP 404, not 200.
+        return volunteers_manageable_queryset(self.request.user)
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["user"] = self.request.user
+        return kwargs
+
+    def form_valid(self, form):
+        messages.success(
+            self.request,
+            f"Volunteer “{form.instance.name}” updated.",
+        )
+        return super().form_valid(form)
+
+    def get_success_url(self):
+        return reverse("personnel:volunteer-detail", kwargs={"pk": self.object.pk})
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["is_create"] = False
+        return context
 
 
 # ─────────────────────────────────────────────────────────────────────────────

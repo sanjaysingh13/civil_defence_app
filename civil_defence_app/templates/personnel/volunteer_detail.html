@@ -22,7 +22,7 @@ side-by-side on wider screens.
           <a href="{% url 'home' %}">Home</a>
         </li>
         <li class="breadcrumb-item">
-          <a href="{% url 'personnel:unit-list' %}">Units</a>
+          <a href="{% url 'units:unit-list' %}">Units</a>
         </li>
         <li class="breadcrumb-item">
           <a href="{% url 'personnel:volunteer-list' %}?unit={{ object.unit.pk }}">{{ object.unit.name }}</a>
@@ -31,8 +31,19 @@ side-by-side on wider screens.
       </ol>
     </nav>
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-      <h2 class="fw-bold mb-0">{{ object.name }}</h2>
+      <div class="d-flex gap-3 align-items-center">
+        {% if object.avatar %}
+          <img src="{{ object.avatar.url }}"
+               alt="Avatar of {{ object.name }}"
+               class="rounded border"
+               style="width:72px;height:72px;object-fit:cover;">
+        {% endif %}
+        <h2 class="fw-bold mb-0">{{ object.name }}</h2>
+      </div>
       <div class="d-flex align-items-center gap-2">
+        {% if can_edit_volunteer %}
+          <a href="{% url 'personnel:volunteer-update' object.pk %}" class="btn btn-primary btn-sm">Edit</a>
+        {% endif %}
         {% if can_deroster_volunteer and object.is_active %}
           {# Bootstrap modal: opened via data-bs-toggle so no custom JS is required. #}
           <button type="button"
@@ -57,7 +68,7 @@ side-by-side on wider screens.
             <dl class="row mb-0">
               <dt class="col-sm-5">Unit</dt>
               <dd class="col-sm-7">
-                <a href="{% url 'personnel:unit-detail' object.unit.pk %}">{{ object.unit.name }}</a>
+                <a href="{% url 'units:unit-detail' object.unit.pk %}">{{ object.unit.name }}</a>
               </dd>
               <dt class="col-sm-5">Serial No.</dt>
               <dd class="col-sm-7">
@@ -275,6 +286,7 @@ side-by-side on wider screens.
                     <tr>
                       <th scope="col">Year</th>
                       <th scope="col" class="text-end">Operational (incident)</th>
+                      <th scope="col" class="text-end">Extraordinary</th>
                       <th scope="col" class="text-end">Office duty</th>
                       <th scope="col" class="text-end">QRT duty</th>
                       <th scope="col" class="text-end">Bandobust duties</th>
@@ -287,6 +299,7 @@ side-by-side on wider screens.
                       <tr>
                         <td>{{ row.year }}</td>
                         <td class="text-end">{{ row.operational_days }}</td>
+                        <td class="text-end">{{ row.extraordinary_days }}</td>
                         <td class="text-end">{{ row.office_days }}</td>
                         <td class="text-end">{{ row.qrt_days }}</td>
                         <td class="text-end">{{ row.bandobust_days }}</td>
@@ -298,8 +311,9 @@ side-by-side on wider screens.
                 </table>
               </div>
               <p class="text-muted small mb-4">
-                Total = Office + QRT + Bandobust + Training. Operational (incident)
-                days are shown for experience only and are not included in Total.
+                Total = Office + QRT + Bandobust + Training + Extraordinary.
+                QRT-basis incident days appear under Operational for experience only;
+                Extraordinary incident periods also count toward Total (wages).
               </p>
             {% else %}
               <p class="text-muted small mb-4">No deployments recorded yet.</p>
@@ -323,6 +337,8 @@ side-by-side on wider screens.
                         <td>
                           {% if row.deployment_kind == "OPERATIONAL" %}
                             <span class="badge bg-danger">Incident</span>
+                          {% elif row.deployment_kind == "EXTRAORDINARY" %}
+                            <span class="badge bg-danger">Extraordinary</span>
                           {% elif row.deployment_kind == "QRT" %}
                             <span class="badge bg-success">QRT</span>
                           {% elif row.deployment_kind == "BANDOBUST" %}
@@ -375,11 +391,13 @@ side-by-side on wider screens.
                 <a href="{% url 'personnel:office-duty-monthly' %}">Monthly duty (CSV)</a>
                 (Nature of Duty <code>O</code> = Office, <code>Q</code> = QRT),
                 <a href="{% url 'bandobust:bandobust-list' %}">Bandobust</a>
-                detailment, and
+                detailment,
                 <a href="{% url 'training:instance-list' %}">Training</a>
-                batch attendance (instance start–end dates). Incident deployments
-                remain in the log for operational experience but do not count toward
-                days served. If a volunteer is on training, reduce that month&apos;s
+                batch attendance (instance start–end dates), and
+                <strong>Extraordinary</strong> incident duty periods.
+                QRT-basis incident deployments remain in the log for experience only.
+                Duty days use each volunteer&apos;s assignment periods, not the full
+                incident span. If a volunteer is on training, reduce that month&apos;s
                 Office/QRT CSV days so duties do not double-count. The Unit In-Charge
                 or Admin who uploads the CSV / creates Bandobust / enrols training is
                 stored as the assigner for wage accountability.

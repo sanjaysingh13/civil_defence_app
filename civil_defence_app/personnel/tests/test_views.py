@@ -2,13 +2,17 @@
 Tests for personnel/views.py
 
 Views covered:
-  UnitListView, UnitDetailView, VolunteerListView, VolunteerDetailView,
-  VolunteerDeRosterView (POST), VolunteerReinstateView (POST), and office-duty CSV views.
+  VolunteerListView, VolunteerDetailView,
+  VolunteerCreateView, VolunteerUpdateView, VolunteerDeRosterView (POST),
+  VolunteerReinstateView (POST), and office-duty CSV views.
+
+Unit list/detail live in civil_defence_app.units (see units/tests/).
 """
 
 from __future__ import annotations
 
 import csv
+from datetime import date
 from datetime import datetime
 from io import StringIO
 
@@ -20,6 +24,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from civil_defence_app.incidents.models import IncidentAssignment
+from civil_defence_app.incidents.models import IncidentAssignmentRole
 from civil_defence_app.incidents.tests.factories import AdminUserFactory
 from civil_defence_app.incidents.tests.factories import IncidentFactory
 from civil_defence_app.incidents.tests.factories import UICUserFactory
@@ -28,6 +33,10 @@ from civil_defence_app.incidents.tests.factories import VolunteerFactory
 from civil_defence_app.personnel.models import OfficeDutyMonthSubmission
 from civil_defence_app.personnel.models import Volunteer
 from civil_defence_app.personnel.models import VolunteerOfficeDutyMonth
+from civil_defence_app.training.models import TrainingAttendance
+from civil_defence_app.training.models import TrainingSyllabusItem
+from civil_defence_app.training.tests.factories import TrainingFactory
+from civil_defence_app.training.tests.factories import TrainingInstanceFactory
 from civil_defence_app.users.models import User
 from civil_defence_app.users.models import UserRole
 
@@ -38,97 +47,6 @@ def _login(user) -> Client:
     c = Client()
     c.login(username=user.username, password="testpass123")
     return c
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# UNIT LIST VIEW
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-class TestUnitListView:
-    url = reverse("personnel:unit-list")
-
-    def test_unauthenticated_redirects(self):
-        """Anonymous visitors must be redirected to login."""
-        response = Client().get(self.url)
-        assert response.status_code == 302
-        assert "login" in response["Location"]
-
-    def test_authenticated_gets_200(self):
-        """Any logged-in user may view the unit list."""
-        uic = UICUserFactory.create()
-        response = _login(uic).get(self.url)
-        assert response.status_code == 200
-
-    def test_unit_name_appears_in_list(self):
-        """Unit names saved in the database must appear in the rendered HTML."""
-        uic = UICUserFactory.create()
-        unit = UnitFactory.create(name="DARJEELING")
-        response = _login(uic).get(self.url)
-        assert "DARJEELING" in response.content.decode()
-
-    def test_volunteer_count_annotation(self):
-        """
-        Each unit row is annotated with `volunteer_count` (active volunteers
-        only).  We verify the annotation is non-zero when volunteers exist.
-        """
-        uic = UICUserFactory.create()
-        unit = UnitFactory.create()
-        VolunteerFactory.create(unit=unit, is_active=True)
-        VolunteerFactory.create(unit=unit, is_active=True)
-        VolunteerFactory.create(unit=unit, is_active=False)
-        response = _login(uic).get(self.url)
-        assert response.status_code == 200
-        units_qs = response.context["units"]
-        this_unit = next(u for u in units_qs if u.pk == unit.pk)
-        assert this_unit.volunteer_count == 2
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# UNIT DETAIL VIEW
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-class TestUnitDetailView:
-    def test_authenticated_gets_200(self):
-        """Any logged-in user may view a unit detail page."""
-        uic = UICUserFactory.create()
-        unit = UnitFactory.create()
-        url = reverse("personnel:unit-detail", kwargs={"pk": unit.pk})
-        response = _login(uic).get(url)
-        assert response.status_code == 200
-
-    def test_unit_name_in_detail(self):
-        """The unit name must appear on the detail page."""
-        uic = UICUserFactory.create()
-        unit = UnitFactory.create(name="COOCH BEHAR")
-        url = reverse("personnel:unit-detail", kwargs={"pk": unit.pk})
-        response = _login(uic).get(url)
-        assert "COOCH BEHAR" in response.content.decode()
-
-    def test_active_volunteers_shown(self):
-        """
-        Active volunteers belonging to the unit must appear on the detail page.
-        Inactive volunteers must be excluded from the context queryset.
-        """
-        uic = UICUserFactory.create()
-        unit = UnitFactory.create()
-        active = VolunteerFactory.create(
-            unit=unit, name="Active Volunteer", is_active=True
-        )
-        VolunteerFactory.create(unit=unit, name="Inactive Volunteer", is_active=False)
-        url = reverse("personnel:unit-detail", kwargs={"pk": unit.pk})
-        response = _login(uic).get(url)
-        context_volunteers = list(response.context["volunteers"])
-        assert active in context_volunteers
-        assert all(v.is_active for v in context_volunteers)
-
-    def test_nonexistent_unit_returns_404(self):
-        """A non-existent unit PK must return HTTP 404."""
-        uic = UICUserFactory.create()
-        url = reverse("personnel:unit-detail", kwargs={"pk": 999999})
-        response = _login(uic).get(url)
-        assert response.status_code == 404
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -210,6 +128,124 @@ class TestVolunteerListView:
         assert "Sunita Devi" in content
         assert "Rajesh Gupta" not in content
 
+    def test_experience_search_matches_incident_role_label(self):
+        """
+        ?experience=diver finds a volunteer deployed as Scuba Diver.
+
+        The role is stored as the code SCUBA_DIVER. The search still has to
+        match the words an operator types ("diver"), and it must leave out
+        volunteers whose incidents never mention that text.
+        """
+        uic = UICUserFactory.create()
+        unit = UnitFactory.create()
+        diver = VolunteerFactory.create(unit=unit, name="Anil Diver Match")
+        other = VolunteerFactory.create(unit=unit, name="Bina Firefighter")
+        dive_incident = IncidentFactory.create(unit=unit, title="River rescue")
+        fire_incident = IncidentFactory.create(unit=unit, title="Market blaze")
+        IncidentAssignment.objects.create(
+            incident=dive_incident,
+            volunteer=diver,
+            role=IncidentAssignmentRole.SCUBA_DIVER,
+        )
+        IncidentAssignment.objects.create(
+            incident=fire_incident,
+            volunteer=other,
+            role=IncidentAssignmentRole.FIREFIGHTER,
+        )
+        response = _login(uic).get(self.url, {"experience": "DiVeR"})
+        content = response.content.decode()
+        assert "Anil Diver Match" in content
+        assert "Bina Firefighter" not in content
+        assert 'value="DiVeR"' in content
+
+    def test_experience_search_matches_incident_title(self):
+        """A volunteer on an incident whose title contains the text is included."""
+        uic = UICUserFactory.create()
+        unit = UnitFactory.create()
+        deployed = VolunteerFactory.create(unit=unit, name="Chandan On Dive Call")
+        bystander = VolunteerFactory.create(unit=unit, name="Deepa Other Call")
+        IncidentAssignment.objects.create(
+            incident=IncidentFactory.create(unit=unit, title="Missing diver at ghat"),
+            volunteer=deployed,
+            role=IncidentAssignmentRole.RESCUE,
+        )
+        IncidentAssignment.objects.create(
+            incident=IncidentFactory.create(unit=unit, title="Road accident"),
+            volunteer=bystander,
+            role=IncidentAssignmentRole.FIRST_AID,
+        )
+        response = _login(uic).get(self.url, {"experience": "diver"})
+        content = response.content.decode()
+        assert "Chandan On Dive Call" in content
+        assert "Deepa Other Call" not in content
+
+    def test_experience_search_matches_training_name(self):
+        """Attendance on a programme whose name contains the text is included."""
+        uic = UICUserFactory.create()
+        unit = UnitFactory.create()
+        trained = VolunteerFactory.create(unit=unit, name="Esha Dive Trainee")
+        other = VolunteerFactory.create(unit=unit, name="Farhan Fire Trainee")
+        dive_batch = TrainingInstanceFactory.create(
+            training=TrainingFactory.create(name="Scuba Diver Course"),
+            unit=unit,
+            location="Pool",
+            notes="",
+        )
+        fire_batch = TrainingInstanceFactory.create(
+            training=TrainingFactory.create(name="Fire Fighting Course"),
+            unit=unit,
+            location="Ground",
+            notes="",
+        )
+        TrainingAttendance.objects.create(
+            volunteer=trained,
+            training_instance=dive_batch,
+        )
+        TrainingAttendance.objects.create(
+            volunteer=other,
+            training_instance=fire_batch,
+        )
+        response = _login(uic).get(self.url, {"experience": "diver"})
+        content = response.content.decode()
+        assert "Esha Dive Trainee" in content
+        assert "Farhan Fire Trainee" not in content
+
+    def test_experience_search_matches_syllabus_and_raw_training_text(self):
+        """
+        The word can live in a syllabus subject, or in the raw special-training
+        paragraph imported onto the volunteer, with no structured attendance.
+        """
+        uic = UICUserFactory.create()
+        unit = UnitFactory.create()
+        from_syllabus = VolunteerFactory.create(unit=unit, name="Gita Syllabus Diver")
+        from_raw = VolunteerFactory.create(
+            unit=unit,
+            name="Hari Raw Training",
+            special_training_details="1. Scuba diver certificate",
+        )
+        VolunteerFactory.create(unit=unit, name="Indra Unrelated")
+        programme = TrainingFactory.create(name="Water Operations Batch")
+        TrainingSyllabusItem.objects.create(
+            training=programme,
+            subject="Open-water diver drills",
+            sort_order=1,
+        )
+        batch = TrainingInstanceFactory.create(
+            training=programme,
+            unit=unit,
+            location="Lake",
+            notes="",
+        )
+        TrainingAttendance.objects.create(
+            volunteer=from_syllabus,
+            training_instance=batch,
+        )
+        response = _login(uic).get(self.url, {"experience": "diver"})
+        content = response.content.decode()
+        assert from_syllabus.name in content
+        assert from_raw.name in content
+        assert "Indra Unrelated" not in content
+
     def test_context_has_units_for_filter_dropdown(self):
         """
         The template needs `units` in the context to render the unit filter
@@ -263,6 +299,14 @@ class TestVolunteerDetailView:
         inc.end_time = timezone.make_aware(datetime(2026, 1, 12, 18, 0, 0))
         inc.save()
         IncidentAssignment.objects.create(incident=inc, volunteer=vol)
+        from civil_defence_app.incidents.models import IncidentAssignmentPeriod
+
+        assignment = vol.incident_assignments.get(incident=inc)
+        IncidentAssignmentPeriod.objects.create(
+            assignment=assignment,
+            start_date=inc.start_time.date(),
+            end_date=inc.end_time.date(),
+        )
         url = reverse("personnel:volunteer-detail", kwargs={"pk": vol.pk})
         response = _login(uic).get(url)
         assert response.status_code == 200
@@ -461,6 +505,239 @@ class TestVolunteerReinstateView:
         vol = VolunteerFactory.create(unit=unit, is_active=False)
         url = reverse("personnel:volunteer-reinstate", kwargs={"pk": vol.pk})
         r = _login(vol_user).post(url, {})
+        assert r.status_code == 403
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# VOLUNTEER CREATE / UPDATE (app-based CRUD)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _volunteer_form_payload(unit, *, serial_no="S1", name="New Recruit", **extra):
+    """
+    Minimum POST body for VolunteerForm.
+
+    Extra kwargs override or add fields (dob, aadhar_no, mobile, …).
+    """
+    payload = {
+        "unit": str(unit.pk),
+        "serial_no": serial_no,
+        "name": name,
+        "gender": "M",
+        "category": "GEN",
+        "blood_group": "UNK",
+    }
+    payload.update(extra)
+    return payload
+
+
+class TestVolunteerCreateView:
+    url = reverse("personnel:volunteer-create")
+
+    def test_unauthenticated_redirects_to_login(self):
+        """Anonymous visitors cannot open the add-volunteer form."""
+        r = Client().get(self.url)
+        assert r.status_code == 302
+        assert "login" in r["Location"]
+
+    def test_volunteer_role_gets_403(self):
+        """Volunteer-role logins have no roster-management rights."""
+        unit = UnitFactory.create()
+        vol_user = User.objects.create(
+            username="vol_only_create",
+            role=UserRole.VOLUNTEER,
+            unit=unit,
+        )
+        vol_user.set_password("testpass123")
+        vol_user.save()
+        r = _login(vol_user).get(self.url)
+        assert r.status_code == 403
+
+    def test_uic_without_unit_gets_403(self):
+        """A UIC account with no assigned unit cannot create volunteers."""
+        uic = UICUserFactory.create(unit=None)
+        r = _login(uic).get(self.url)
+        assert r.status_code == 403
+
+    def test_uic_get_shows_only_own_unit(self):
+        """UIC create form unit dropdown is pinned to their assigned unit."""
+        unit = UnitFactory.create()
+        UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit)
+        r = _login(uic).get(self.url)
+        assert r.status_code == 200
+        form = r.context["form"]
+        assert list(form.fields["unit"].queryset) == [unit]
+        assert "Add Volunteer" in r.content.decode()
+
+    def test_uic_creates_volunteer_in_own_unit(self):
+        """Happy path: UIC POST creates an active volunteer on their unit."""
+        unit = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit)
+        r = _login(uic).post(self.url, _volunteer_form_payload(unit, name="Amit Roy"))
+        assert r.status_code == 302
+        vol = Volunteer.objects.get(name="Amit Roy")
+        assert vol.unit_id == unit.pk
+        assert vol.is_active is True
+        assert r["Location"].endswith(
+            reverse("personnel:volunteer-detail", kwargs={"pk": vol.pk}),
+        )
+
+    def test_uic_cannot_create_for_another_unit(self):
+        """Forged unit PK must not create a volunteer on a foreign district."""
+        own = UnitFactory.create()
+        other = UnitFactory.create()
+        uic = UICUserFactory.create(unit=own)
+        r = _login(uic).post(
+            self.url,
+            _volunteer_form_payload(other, name="Should Not Exist"),
+        )
+        assert r.status_code == 200
+        assert Volunteer.objects.filter(name="Should Not Exist").count() == 0
+
+    def test_admin_creates_volunteer_on_any_unit(self):
+        """Admin may post a new volunteer to any district."""
+        admin = AdminUserFactory.create()
+        unit = UnitFactory.create()
+        r = _login(admin).post(
+            self.url,
+            _volunteer_form_payload(unit, name="HQ Recruit"),
+        )
+        assert r.status_code == 302
+        vol = Volunteer.objects.get(name="HQ Recruit")
+        assert vol.unit_id == unit.pk
+
+    def test_duplicate_serial_no_in_unit_is_rejected(self):
+        """Composite unique (unit, serial_no) must surface as a form error."""
+        unit = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit)
+        VolunteerFactory.create(unit=unit, serial_no="DUP1", name="Existing")
+        r = _login(uic).post(
+            self.url,
+            _volunteer_form_payload(unit, serial_no="DUP1", name="Clone"),
+        )
+        assert r.status_code == 200
+        assert Volunteer.objects.filter(name="Clone").count() == 0
+        form = r.context["form"]
+        assert form.errors
+
+    def test_aadhaar_spaces_are_normalised_and_date_60_filled(self):
+        """Spaced Aadhaar compresses; blank date_60 is derived from DOB + 60."""
+        unit = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit)
+        r = _login(uic).post(
+            self.url,
+            _volunteer_form_payload(
+                unit,
+                name="Dated Volunteer",
+                aadhar_no="4522 1011 5273",
+                dob="1966-03-15",
+            ),
+        )
+        assert r.status_code == 302
+        vol = Volunteer.objects.get(name="Dated Volunteer")
+        assert vol.aadhar_no == "452210115273"
+        assert vol.dob == date(1966, 3, 15)
+        assert vol.date_60 == date(2026, 3, 15)
+
+    def test_invalid_aadhar_is_rejected(self):
+        """Non-12-digit Aadhaar must fail with the model regex validator message."""
+        from civil_defence_app.personnel.models import AADHAAR_VALIDATOR
+
+        unit = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit)
+        r = _login(uic).post(
+            self.url,
+            _volunteer_form_payload(unit, name="Bad Aadhaar", aadhar_no="12345"),
+        )
+        assert r.status_code == 200
+        assert Volunteer.objects.filter(name="Bad Aadhaar").count() == 0
+        form = r.context["form"]
+        assert "aadhar_no" in form.errors
+        assert str(AADHAAR_VALIDATOR.message) in str(form.errors["aadhar_no"])
+
+    def test_list_shows_add_button_for_uic(self):
+        """UIC volunteer list includes the app-based create affordance."""
+        uic = UICUserFactory.create()
+        r = _login(uic).get(reverse("personnel:volunteer-list"))
+        assert r.status_code == 200
+        assert reverse("personnel:volunteer-create") in r.content.decode()
+
+    def test_list_hides_add_button_for_volunteer_role(self):
+        """Volunteer-role users can browse the list but must not see Add."""
+        unit = UnitFactory.create()
+        vol_user = User.objects.create(
+            username="vol_only_list",
+            role=UserRole.VOLUNTEER,
+            unit=unit,
+        )
+        vol_user.set_password("testpass123")
+        vol_user.save()
+        r = _login(vol_user).get(reverse("personnel:volunteer-list"))
+        assert r.status_code == 200
+        assert reverse("personnel:volunteer-create") not in r.content.decode()
+
+
+class TestVolunteerUpdateView:
+    def test_uic_updates_own_unit_volunteer(self):
+        """UIC can change roster fields for a volunteer in their unit."""
+        unit = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit)
+        vol = VolunteerFactory.create(unit=unit, name="Old Name", serial_no="U1")
+        url = reverse("personnel:volunteer-update", kwargs={"pk": vol.pk})
+        r = _login(uic).post(
+            url,
+            _volunteer_form_payload(unit, serial_no="U1", name="New Name", mobile="999"),
+        )
+        assert r.status_code == 302
+        vol.refresh_from_db()
+        assert vol.name == "New Name"
+        assert vol.mobile == "999"
+
+    def test_uic_other_unit_returns_404(self):
+        """UIC must not open the edit form for a foreign-unit volunteer."""
+        unit_a = UnitFactory.create()
+        unit_b = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit_a)
+        vol = VolunteerFactory.create(unit=unit_b, name="Foreign")
+        url = reverse("personnel:volunteer-update", kwargs={"pk": vol.pk})
+        r = _login(uic).get(url)
+        assert r.status_code == 404
+
+    def test_admin_can_edit_any_unit(self):
+        """Admin update form is available for volunteers in every district."""
+        admin = AdminUserFactory.create()
+        vol = VolunteerFactory.create(name="Anywhere")
+        url = reverse("personnel:volunteer-update", kwargs={"pk": vol.pk})
+        r = _login(admin).get(url)
+        assert r.status_code == 200
+        assert "Edit Volunteer" in r.content.decode()
+
+    def test_detail_shows_edit_for_owning_uic(self):
+        """Volunteer detail Edit button is visible to the unit's UIC."""
+        unit = UnitFactory.create()
+        uic = UICUserFactory.create(unit=unit)
+        vol = VolunteerFactory.create(unit=unit)
+        r = _login(uic).get(
+            reverse("personnel:volunteer-detail", kwargs={"pk": vol.pk}),
+        )
+        assert r.status_code == 200
+        html = r.content.decode()
+        assert reverse("personnel:volunteer-update", kwargs={"pk": vol.pk}) in html
+
+    def test_volunteer_role_gets_403_on_update(self):
+        """Volunteer-role logins cannot edit roster rows."""
+        unit = UnitFactory.create()
+        vol_user = User.objects.create(
+            username="vol_only_update",
+            role=UserRole.VOLUNTEER,
+            unit=unit,
+        )
+        vol_user.set_password("testpass123")
+        vol_user.save()
+        vol = VolunteerFactory.create(unit=unit)
+        url = reverse("personnel:volunteer-update", kwargs={"pk": vol.pk})
+        r = _login(vol_user).get(url)
         assert r.status_code == 403
 
 

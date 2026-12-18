@@ -5,11 +5,11 @@
 {% block content %}
 <div class="container-fluid py-4">
 
-  <div class="d-flex align-items-center justify-content-between mb-3">
+  <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
     <div>
       <h2 class="mb-0 fw-bold">Volunteers</h2>
       <small class="text-muted">
-        {% if q or selected_unit or selected_gender %}
+        {% if q or experience or selected_unit or selected_gender %}
           {{ total_count }} matching record{{ total_count|pluralize }}
           &nbsp;<a href="{% url 'personnel:volunteer-list' %}" class="text-muted small">Clear filters</a>
         {% else %}
@@ -17,27 +17,40 @@
         {% endif %}
       </small>
     </div>
-    <nav aria-label="breadcrumb">
-      <ol class="breadcrumb mb-0">
-        <li class="breadcrumb-item"><a href="{% url 'home' %}">Home</a></li>
-        <li class="breadcrumb-item"><a href="{% url 'personnel:unit-list' %}">Units</a></li>
-        <li class="breadcrumb-item active">Volunteers</li>
-      </ol>
-    </nav>
+    <div class="d-flex align-items-center gap-2">
+      {% if can_manage %}
+        <a href="{% url 'personnel:volunteer-create' %}" class="btn btn-sm btn-primary">+ Add Volunteer</a>
+      {% endif %}
+      <nav aria-label="breadcrumb">
+        <ol class="breadcrumb mb-0">
+          <li class="breadcrumb-item"><a href="{% url 'home' %}">Home</a></li>
+          <li class="breadcrumb-item"><a href="{% url 'units:unit-list' %}">Units</a></li>
+          <li class="breadcrumb-item active">Volunteers</li>
+        </ol>
+      </nav>
+    </div>
   </div>
 
   <div class="card shadow-sm mb-3">
     <div class="card-body py-2">
       <form method="get" class="row g-2 align-items-end">
 
-        <div class="col-12 col-md-4">
+        <div class="col-12 col-md-3">
           <label for="q" class="form-label form-label-sm mb-1 fw-semibold">Search name</label>
           <input type="text" id="q" name="q" value="{{ q }}"
                  class="form-control form-control-sm"
                  placeholder="Type name…">
         </div>
 
-        <div class="col-6 col-md-3">
+        {# Matches incidents the volunteer was assigned to, and training they attended. #}
+        <div class="col-12 col-md-3">
+          <label for="experience" class="form-label form-label-sm mb-1 fw-semibold">Incident or training</label>
+          <input type="text" id="experience" name="experience" value="{{ experience }}"
+                 class="form-control form-control-sm"
+                 placeholder="e.g. diver">
+        </div>
+
+        <div class="col-6 col-md-2">
           <label for="unit" class="form-label form-label-sm mb-1 fw-semibold">Unit</label>
           <select id="unit" name="unit" class="form-select form-select-sm">
             <option value="">All Units</option>
@@ -59,7 +72,7 @@
           </select>
         </div>
 
-        <div class="col-12 col-md-3 d-flex gap-2">
+        <div class="col-12 col-md-2 d-flex gap-2">
           <button type="submit" class="btn btn-sm btn-primary">Filter</button>
           <a href="{% url 'personnel:volunteer-list' %}" class="btn btn-sm btn-outline-secondary">Clear</a>
         </div>
@@ -96,7 +109,7 @@
                 <a href="{% url 'personnel:volunteer-detail' vol.pk %}">{{ vol.name }}</a>
               </td>
               <td>
-                <a href="{% url 'personnel:unit-detail' vol.unit.pk %}" class="text-decoration-none">
+                <a href="{% url 'units:unit-detail' vol.unit.pk %}" class="text-decoration-none">
                   {{ vol.unit.name }}
                 </a>
               </td>
@@ -139,7 +152,7 @@
     </div>
   </div>
 
-  {% with query_string="q="|add:q|add:"&unit="|add:selected_unit|add:"&gender="|add:selected_gender %}
+  {% with query_string="q="|add:q|add:"&experience="|add:experience|add:"&unit="|add:selected_unit|add:"&gender="|add:selected_gender %}
     {% include "_pagination.html" with page_obj=page_obj query_string=query_string %}
   {% endwith %}
 

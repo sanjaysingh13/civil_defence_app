@@ -4,15 +4,20 @@ Personnel app forms.
 Small forms used by views that need validation beyond raw POST parsing.
 """
 
+from datetime import date
+
 from django import forms
 from django.contrib.auth import get_user_model
 from django.utils.translation import gettext_lazy as _
 
+from civil_defence_app.personnel.models import AADHAAR_VALIDATOR
 from civil_defence_app.personnel.models import Soi
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.personnel.models import Volunteer
+from civil_defence_app.personnel.models import normalize_aadhaar
 from civil_defence_app.personnel.permissions import can_create_office_duty
 from civil_defence_app.personnel.permissions import is_personnel_admin
 from civil_defence_app.personnel.volunteer_scope import is_volunteer_selection_admin
+from civil_defence_app.units.models import Unit
 from civil_defence_app.users.models import UserRole
 
 
@@ -141,6 +146,227 @@ class VolunteerDeRosterForm(forms.Form):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# VOLUNTEER CREATE / UPDATE
+#
+# App-based roster CRUD so Unit In-Charge operators can add people without
+# Django admin. Admin (and CCDTI statewide UIC) may post to any unit; a
+# regular UIC may only create/edit volunteers in their assigned unit.
+# De-roster / reinstate stay on the detail page — this form does not expose
+# is_active so operators cannot bypass the audit fields.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _add_years(value: date, years: int) -> date:
+    """
+    Return ``value`` shifted by ``years``, clamping 29 Feb onto 28 Feb.
+
+    Python's ``date.replace(year=...)`` raises ValueError on leap-day + N
+    years when the target year is not a leap year. Retirement (date of
+    attaining 60) should still be filled automatically from date of birth.
+    """
+    try:
+        return value.replace(year=value.year + years)
+    except ValueError:
+        return value.replace(year=value.year + years, day=28)
+
+
+class VolunteerForm(forms.ModelForm):
+    """
+    Create or edit a Volunteer roster row from the web app.
+
+    ``__init__`` receives ``user`` so the unit dropdown is scoped:
+      - Admin / statewide UIC → every Unit
+      - Unit In-Charge → only ``user.unit`` (their own district)
+      - anyone else → empty queryset (the view already 403s)
+    """
+
+    class Meta:
+        model = Volunteer
+        # Deroster fields and is_active are intentionally omitted: new rows
+        # start active (model default), and leaving the roster uses the
+        # dedicated de-roster / reinstate POST views.
+        fields = (
+            "unit",
+            "serial_no",
+            "block",
+            "name",
+            "gender",
+            "category",
+            "blood_group",
+            "dob",
+            "date_60",
+            "avatar",
+            "mobile",
+            "email",
+            "guardian_address",
+            "aadhar_no",
+            "hrms_id",
+            "swasthya_sathi",
+            "qualification",
+            "computer_knowledge",
+            "bank_details",
+            "registration_date",
+            "basic_training_details",
+            "special_training_details",
+            "extra_activities",
+            "exceptional_performance",
+            "documents_ref",
+        )
+        widgets = {
+            "unit": forms.Select(attrs={"class": "form-select"}),
+            "serial_no": forms.TextInput(attrs={"class": "form-control"}),
+            "block": forms.TextInput(attrs={"class": "form-control"}),
+            "name": forms.TextInput(attrs={"class": "form-control"}),
+            "gender": forms.Select(attrs={"class": "form-select"}),
+            "category": forms.Select(attrs={"class": "form-select"}),
+            "blood_group": forms.Select(attrs={"class": "form-select"}),
+            "dob": forms.DateInput(attrs={"type": "date", "class": "form-control"}),
+            "date_60": forms.DateInput(attrs={"type": "date", "class": "form-control"}),
+            "avatar": forms.ClearableFileInput(
+                attrs={"class": "form-control", "accept": "image/*"},
+            ),
+            "mobile": forms.TextInput(attrs={"class": "form-control"}),
+            "email": forms.EmailInput(attrs={"class": "form-control"}),
+            "guardian_address": forms.Textarea(
+                attrs={"class": "form-control", "rows": 3},
+            ),
+            "hrms_id": forms.TextInput(attrs={"class": "form-control"}),
+            "swasthya_sathi": forms.CheckboxInput(
+                attrs={"class": "form-check-input"},
+            ),
+            "qualification": forms.TextInput(attrs={"class": "form-control"}),
+            "computer_knowledge": forms.CheckboxInput(
+                attrs={"class": "form-check-input"},
+            ),
+            "bank_details": forms.Textarea(attrs={"class": "form-control", "rows": 2}),
+            "registration_date": forms.DateInput(
+                attrs={"type": "date", "class": "form-control"},
+            ),
+            "basic_training_details": forms.Textarea(
+                attrs={"class": "form-control", "rows": 2},
+            ),
+            "special_training_details": forms.Textarea(
+                attrs={"class": "form-control", "rows": 2},
+            ),
+            "extra_activities": forms.Textarea(
+                attrs={"class": "form-control", "rows": 2},
+            ),
+            "exceptional_performance": forms.Textarea(
+                attrs={"class": "form-control", "rows": 2},
+            ),
+            "documents_ref": forms.TextInput(attrs={"class": "form-control"}),
+        }
+
+    # Declared on the form (not only as a Meta widget) so max_length is 14
+    # instead of the model's 12. Spaced UIDAI input ("4522 1011 5273") is
+    # normalised in clean_aadhar_no() before AADHAAR_VALIDATOR runs.
+    aadhar_no = forms.CharField(
+        required=False,
+        max_length=14,
+        label=_("Aadhaar Card No."),
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "maxlength": "14",
+                "inputmode": "numeric",
+                "title": AADHAAR_VALIDATOR.message,
+            },
+        ),
+    )
+
+    def __init__(self, *args, user=None, **kwargs):
+        # Keep the operator so clean_unit() can reject a forged unit PK.
+        self._user = user
+        super().__init__(*args, **kwargs)
+
+        # Serial number is unique per unit (DB constraint). Spell that out
+        # next to the field so UICs do not reuse another volunteer's register no.
+        self.fields["serial_no"].help_text = _(
+            "Unique within this unit (unit register serial).",
+        )
+        self.fields["aadhar_no"].help_text = AADHAAR_VALIDATOR.message
+        self.fields["date_60"].help_text = _(
+            "Leave blank to fill automatically from date of birth (DOB + 60 years).",
+        )
+        self.fields["documents_ref"].help_text = _(
+            "Optional media path or filename for the volunteer's document PDF.",
+        )
+
+        # Unit choices: statewide operators see every district; a UIC sees
+        # only the unit attached to their login (not child units — those have
+        # their own UIC). Empty queryset if the view somehow reached here
+        # without a unit, so POST cannot pick an arbitrary PK.
+        if is_volunteer_selection_admin(user):
+            self.fields["unit"].queryset = Unit.objects.order_by("name")
+        elif (
+            user is not None
+            and getattr(user, "is_unit_in_charge", False)
+            and getattr(user, "unit_id", None) is not None
+        ):
+            self.fields["unit"].queryset = Unit.objects.filter(pk=user.unit_id)
+        else:
+            self.fields["unit"].queryset = Unit.objects.none()
+
+    def clean_unit(self):
+        """
+        Reject a unit outside the operator's allowed set.
+
+        ModelChoiceField already limits choices to the form queryset; this
+        re-states the Admin-any / UIC-own-unit rule so a future queryset
+        change cannot silently widen POST access.
+        """
+        unit = self.cleaned_data.get("unit")
+        if unit is None:
+            return unit
+        if is_volunteer_selection_admin(self._user):
+            return unit
+        if (
+            self._user is not None
+            and getattr(self._user, "unit_id", None) is not None
+            and unit.pk == self._user.unit_id
+        ):
+            return unit
+        raise forms.ValidationError(
+            _("You may only add a volunteer to your own unit."),
+        )
+
+    def clean_aadhar_no(self):
+        """
+        Normalise spaced input, then enforce the model's AADHAAR_VALIDATOR.
+
+        The model RegexValidator expects exactly 12 digits (no spaces). The
+        form field allows up to 14 characters so operators can type UIDAI-style
+        groups; ``normalize_aadhaar`` strips non-digits first, then the shared
+        validator rejects wrong digit counts with the same message as admin.
+        """
+        raw = (self.cleaned_data.get("aadhar_no") or "").strip()
+        if not raw:
+            return ""
+        normalized = normalize_aadhaar(raw)
+        if not normalized:
+            raise forms.ValidationError(
+                AADHAAR_VALIDATOR.message,
+                code="invalid",
+            )
+        AADHAAR_VALIDATOR(normalized)
+        return normalized
+
+    def clean(self):
+        """
+        Fill date_60 from dob when the operator left retirement date blank.
+
+        Cross-field logic belongs in clean() (not clean_date_60) because it
+        needs both values after individual field cleaning has run.
+        """
+        cleaned = super().clean()
+        dob = cleaned.get("dob")
+        date_60 = cleaned.get("date_60")
+        if dob and not date_60:
+            cleaned["date_60"] = _add_years(dob, 60)
+        return cleaned
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # SOI CREATE / UPDATE
 #
 # Web CRUD for Staff-officer Cum Instructor roster rows. Admin may post an SOI
@@ -238,57 +464,4 @@ class SoiForm(forms.ModelForm):
         raise forms.ValidationError(
             _("You may only post an SOI to your unit or a supervised unit."),
         )
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# UNIT HIERARCHY (ADMIN)
-#
-# Staff use this form on a dedicated Unit admin page to link / unlink parent
-# and child units without editing each Unit change form by hand.
-# Two listboxes (HTML <select size="…">) show every unit; the operator picks
-# one parent and one child, then clicks Set parent or Remove parent.
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-class UnitHierarchyForm(forms.Form):
-    """
-    Pick one parent unit and one child unit for hierarchy set/remove.
-
-    The admin view reads the clicked button (``action=set`` or ``action=remove``)
-    from POST separately; this form only validates the two unit selections.
-    Cycle detection runs later via ``Unit.full_clean()`` after assigning parent.
-    """
-
-    # size=16 turns the <select> into a scrollable listbox instead of a
-    # one-line dropdown — easier when scanning many district names.
-    parent = forms.ModelChoiceField(
-        queryset=Unit.objects.order_by("name"),
-        label=_("Parent unit"),
-        empty_label=None,
-        widget=forms.Select(attrs={"size": "16", "style": "width:100%; min-width:18rem;"}),
-        help_text=_("The HQ or supervising unit (e.g. Kolkata, HQ)."),
-    )
-    child = forms.ModelChoiceField(
-        queryset=Unit.objects.order_by("name"),
-        label=_("Child unit"),
-        empty_label=None,
-        widget=forms.Select(attrs={"size": "16", "style": "width:100%; min-width:18rem;"}),
-        help_text=_("The subunit that will report to the parent (e.g. KOLKATA (CSA))."),
-    )
-
-    def clean(self):
-        """
-        Reject the same unit in both boxes before the view touches the DB.
-
-        Cycle detection (parent is already a descendant of child) lives on
-        ``Unit.clean()`` and runs when the view calls ``child.full_clean()``.
-        """
-        cleaned = super().clean()
-        parent = cleaned.get("parent")
-        child = cleaned.get("child")
-        if parent is not None and child is not None and parent.pk == child.pk:
-            raise forms.ValidationError(
-                _("Parent and child must be two different units."),
-            )
-        return cleaned
 
