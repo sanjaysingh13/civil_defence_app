@@ -35,13 +35,17 @@ from civil_defence_app.personnel.volunteer_scope import assignment_volunteer_nam
 from civil_defence_app.personnel.volunteer_scope import is_volunteer_selection_admin
 from civil_defence_app.personnel.volunteer_scope import volunteer_name_order
 
+from .forms import IncidentAssignmentBasisForm
+from .forms import IncidentAssignmentPeriodForm
 from .forms import IncidentDispatchForm
 from .forms import IncidentEditForm
 from .forms import IncidentLogForm
 from .forms import IncidentMediaUploadForm
 from .forms import IncidentReportForm
+from .models import DeploymentBasis
 from .models import Incident
 from .models import IncidentAssignment
+from .models import IncidentAssignmentPeriod
 from .models import IncidentLog
 from .models import IncidentMedia
 from .models import IncidentSoiAssignment
@@ -58,6 +62,35 @@ from .permissions import can_delete_incident_assignment
 from .permissions import can_delete_incident_log
 from .permissions import can_manage_incident_assignments
 from .permissions import is_incident_admin
+
+
+def _apply_dispatch_assignment_rows(incident, rows, assigned_by):
+    """
+    Create assignments + first periods, or append periods for redeploys.
+
+    ``rows`` is ``cleaned_data["dispatch_assignments"]`` —
+    list of ``DispatchAssignmentRow``.
+    """
+    for row in rows:
+        if row.append_period_only:
+            assignment = IncidentAssignment.objects.get(
+                incident=incident,
+                volunteer=row.volunteer,
+            )
+        else:
+            assignment = IncidentAssignment.objects.create(
+                incident=incident,
+                volunteer=row.volunteer,
+                role=row.role,
+                deployment_basis=row.deployment_basis,
+                assigned_by=assigned_by,
+            )
+        IncidentAssignmentPeriod.objects.create(
+            assignment=assignment,
+            start_date=row.start_date,
+            end_date=row.end_date,
+        )
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PERMISSION MIXIN
@@ -155,7 +188,7 @@ class IncidentListView(LoginRequiredMixin, ListView):
         context["selected_unit"] = self.unit_id
         context["status_choices"] = IncidentStatus.choices
         context["type_choices"] = IncidentType.choices
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
 
         context["units"] = Unit.objects.order_by("name")
         return context
@@ -193,7 +226,9 @@ class IncidentDetailView(LoginRequiredMixin, DetailView):
                 queryset=IncidentAssignment.objects.select_related(
                     "volunteer",
                     "assigned_by",
-                ).order_by(*assignment_volunteer_name_order()),
+                )
+                .prefetch_related("periods")
+                .order_by(*assignment_volunteer_name_order()),
             ),
             Prefetch(
                 "soi_assignments",
@@ -224,6 +259,7 @@ class IncidentDetailView(LoginRequiredMixin, DetailView):
             user,
             incident,
         )
+        context["deployment_basis_choices"] = DeploymentBasis.choices
         context["editable_log_ids"] = [
             entry.pk
             for entry in incident.log_entries.all()
@@ -277,7 +313,7 @@ class IncidentDispatchView(IncidentCreateRequiredMixin, LoginRequiredMixin, View
         if not raw_unit_id:
             return None
 
-        from civil_defence_app.personnel.models import Unit
+        from civil_defence_app.units.models import Unit
 
         return Unit.objects.filter(pk=raw_unit_id).first()
 
@@ -347,15 +383,12 @@ class IncidentDispatchView(IncidentCreateRequiredMixin, LoginRequiredMixin, View
             # The model's save() auto-generates incident_number.
             incident.save()
 
-            # 2. Create an IncidentAssignment row per (volunteer, role) from the
-            #    parallel POST lists validated in IncidentDispatchForm.clean().
-            for volunteer, role in form.cleaned_data["dispatch_assignments"]:
-                IncidentAssignment.objects.create(
-                    incident=incident,
-                    volunteer=volunteer,
-                    role=role,
-                    assigned_by=request.user,
-                )
+            # 2. Create IncidentAssignment + first duty period per dispatch row.
+            _apply_dispatch_assignment_rows(
+                incident,
+                form.cleaned_data["dispatch_assignments"],
+                request.user,
+            )
 
             # 2b. Optional SOI command-level assignments (0+).
             for soi in form.cleaned_data.get("dispatch_soi_assignments", []):
@@ -417,7 +450,9 @@ class IncidentEditView(LoginRequiredMixin, View):
                 "assignments",
                 queryset=IncidentAssignment.objects.select_related(
                     "volunteer",
-                ).order_by(*assignment_volunteer_name_order()),
+                )
+                .prefetch_related("periods")
+                .order_by(*assignment_volunteer_name_order()),
             ),
             Prefetch(
                 "soi_assignments",
@@ -479,13 +514,11 @@ class IncidentEditView(LoginRequiredMixin, View):
         with transaction.atomic():
             incident = form.save()
 
-            for volunteer, role in form.cleaned_data["dispatch_assignments"]:
-                IncidentAssignment.objects.create(
-                    incident=incident,
-                    volunteer=volunteer,
-                    role=role,
-                    assigned_by=request.user,
-                )
+            _apply_dispatch_assignment_rows(
+                incident,
+                form.cleaned_data["dispatch_assignments"],
+                request.user,
+            )
 
             for soi in form.cleaned_data.get("dispatch_soi_assignments", []):
                 IncidentSoiAssignment.objects.create(
@@ -773,6 +806,122 @@ class IncidentAssignmentDeleteView(LoginRequiredMixin, View):
             f"Removed {volunteer_name} from the incident dispatch list.",
         )
         return redirect("incidents:incident-detail", pk=incident_pk)
+
+
+class IncidentAssignmentPeriodUpdateView(LoginRequiredMixin, View):
+    """POST: save start/end for one duty period (detail-page in-place edit)."""
+
+    http_method_names = ["post"]
+
+    def post(self, request, *args, **kwargs):
+        period = get_object_or_404(
+            IncidentAssignmentPeriod.objects.select_related(
+                "assignment__incident",
+                "assignment__volunteer",
+            ),
+            pk=kwargs["pk"],
+        )
+        assignment = period.assignment
+        if not can_manage_incident_assignments(request.user, assignment.incident):
+            raise PermissionDenied
+
+        form = IncidentAssignmentPeriodForm(request.POST, instance=period)
+        if form.is_valid():
+            form.save()
+            messages.success(
+                request,
+                f"Updated duty period for {assignment.volunteer.name}.",
+            )
+        else:
+            messages.error(
+                request,
+                "Could not update duty period: "
+                + "; ".join(e for errs in form.errors.values() for e in errs),
+            )
+        return redirect("incidents:incident-detail", pk=assignment.incident_id)
+
+
+class IncidentAssignmentPeriodCreateView(LoginRequiredMixin, View):
+    """POST: append a duty period to an existing volunteer assignment."""
+
+    http_method_names = ["post"]
+
+    def post(self, request, *args, **kwargs):
+        assignment = get_object_or_404(
+            IncidentAssignment.objects.select_related("incident", "volunteer"),
+            pk=kwargs["pk"],
+        )
+        if not can_manage_incident_assignments(request.user, assignment.incident):
+            raise PermissionDenied
+
+        form = IncidentAssignmentPeriodForm(request.POST)
+        if form.is_valid():
+            period = form.save(commit=False)
+            period.assignment = assignment
+            period.save()
+            messages.success(
+                request,
+                f"Added duty period for {assignment.volunteer.name}.",
+            )
+        else:
+            messages.error(
+                request,
+                "Could not add duty period: "
+                + "; ".join(e for errs in form.errors.values() for e in errs),
+            )
+        return redirect("incidents:incident-detail", pk=assignment.incident_id)
+
+
+class IncidentAssignmentPeriodDeleteView(LoginRequiredMixin, View):
+    """POST: delete one duty period (assignment remains if other periods exist)."""
+
+    http_method_names = ["post"]
+
+    def post(self, request, *args, **kwargs):
+        period = get_object_or_404(
+            IncidentAssignmentPeriod.objects.select_related(
+                "assignment__incident",
+                "assignment__volunteer",
+            ),
+            pk=kwargs["pk"],
+        )
+        assignment = period.assignment
+        if not can_manage_incident_assignments(request.user, assignment.incident):
+            raise PermissionDenied
+
+        volunteer_name = assignment.volunteer.name
+        incident_pk = assignment.incident_id
+        period.delete()
+        messages.success(
+            request,
+            f"Removed a duty period for {volunteer_name}.",
+        )
+        return redirect("incidents:incident-detail", pk=incident_pk)
+
+
+class IncidentAssignmentBasisUpdateView(LoginRequiredMixin, View):
+    """POST: update QRT vs extraordinary on an assignment."""
+
+    http_method_names = ["post"]
+
+    def post(self, request, *args, **kwargs):
+        assignment = get_object_or_404(
+            IncidentAssignment.objects.select_related("incident", "volunteer"),
+            pk=kwargs["pk"],
+        )
+        if not can_manage_incident_assignments(request.user, assignment.incident):
+            raise PermissionDenied
+
+        form = IncidentAssignmentBasisForm(request.POST, instance=assignment)
+        if form.is_valid():
+            form.save()
+            messages.success(
+                request,
+                f"Updated deployment basis for {assignment.volunteer.name}.",
+            )
+        else:
+            messages.error(request, "Could not update deployment basis.")
+        return redirect("incidents:incident-detail", pk=assignment.incident_id)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

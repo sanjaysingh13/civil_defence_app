@@ -6,6 +6,7 @@ from civil_defence_app.users.models import UserRole
 
 from .models import Incident
 from .models import IncidentAssignment
+from .models import IncidentAssignmentPeriod
 from .models import IncidentLog
 from .models import IncidentMedia
 from .models import IncidentSoiAssignment
@@ -23,7 +24,7 @@ class IncidentLogInline(admin.TabularInline):
 class IncidentAssignmentInline(admin.TabularInline):
     model  = IncidentAssignment
     extra  = 0
-    fields = ("volunteer", "role", "notes")
+    fields = ("volunteer", "role", "deployment_basis", "notes")
     autocomplete_fields = ("volunteer",)
 
 
@@ -38,6 +39,34 @@ class IncidentMediaInline(admin.TabularInline):
     model  = IncidentMedia
     extra  = 0
     fields = ("file", "caption", "tags")
+
+
+class IncidentAssignmentPeriodInline(admin.TabularInline):
+    model = IncidentAssignmentPeriod
+    extra = 1
+    fields = ("start_date", "end_date")
+
+
+@admin.register(IncidentAssignment)
+class IncidentAssignmentAdmin(admin.ModelAdmin):
+    """
+    Manage duty periods for one volunteer on one incident.
+
+    Nested periods are not available inside the Incident change form, so this
+    standalone admin is the place to edit stints in Django Admin.
+    """
+
+    list_display = (
+        "volunteer",
+        "incident",
+        "role",
+        "deployment_basis",
+        "assigned_at",
+    )
+    list_filter = ("deployment_basis", "role")
+    search_fields = ("volunteer__name", "incident__title", "incident__incident_number")
+    autocomplete_fields = ("volunteer", "incident", "assigned_by")
+    inlines = [IncidentAssignmentPeriodInline]
 
 
 @admin.register(Incident)

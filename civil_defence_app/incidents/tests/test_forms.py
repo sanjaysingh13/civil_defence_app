@@ -2,7 +2,7 @@
 Tests for incidents/forms.py
 
 What we verify:
-  - IncidentDispatchForm: at least one assignment_volunteer + assignment_role pair is required.
+  - IncidentDispatchForm: at least one volunteer with role + duty dates + basis is required.
   - IncidentDispatchForm: equipment_items and vehicles are optional.
   - IncidentDispatchForm: querysets are scoped to the supplied unit —
     resources from another unit must not appear.
@@ -18,6 +18,7 @@ import pytest
 from civil_defence_app.incidents.forms import IncidentDispatchForm
 from civil_defence_app.incidents.forms import IncidentEditForm
 from civil_defence_app.incidents.forms import IncidentReportForm
+from civil_defence_app.incidents.models import DeploymentBasis
 from civil_defence_app.incidents.models import IncidentAssignmentRole
 from civil_defence_app.incidents.models import IncidentStatus
 
@@ -44,19 +45,32 @@ class TestIncidentDispatchForm:
         self,
         volunteer_pks: list[int],
         roles: list[str] | None = None,
+        *,
+        starts: list[str] | None = None,
+        ends: list[str] | None = None,
+        bases: list[str] | None = None,
     ) -> dict:
         """
         Helper that returns the minimum valid POST data for the dispatch form.
-        Parallel lists ``assignment_volunteer`` and ``assignment_role`` mirror
-        the dispatch template (one role per volunteer).
+        Parallel lists mirror the dispatch template (role + duty dates + basis).
         """
+        n = len(volunteer_pks)
         if roles is None:
             roles = [IncidentAssignmentRole.FIREFIGHTER for _ in volunteer_pks]
+        if starts is None:
+            starts = ["2026-03-27"] * n
+        if ends is None:
+            ends = [""] * n
+        if bases is None:
+            bases = [DeploymentBasis.QRT] * n
         return {
             "title": "Flash flood near river bank",
             "incident_type": "FLOOD",
             "assignment_volunteer": [str(pk) for pk in volunteer_pks],
             "assignment_role": list(roles),
+            "assignment_start": list(starts),
+            "assignment_end": list(ends),
+            "assignment_basis": list(bases),
         }
 
     def test_volunteers_required_when_empty(self):
@@ -83,8 +97,11 @@ class TestIncidentDispatchForm:
         assert form.is_valid(), form.errors
         pairs = form.cleaned_data["dispatch_assignments"]
         assert len(pairs) == 1
-        assert pairs[0][0] == volunteer
-        assert pairs[0][1] == IncidentAssignmentRole.FIREFIGHTER
+        assert pairs[0].volunteer == volunteer
+        assert pairs[0].role == IncidentAssignmentRole.FIREFIGHTER
+        assert pairs[0].start_date.isoformat() == "2026-03-27"
+        assert pairs[0].end_date is None
+        assert pairs[0].deployment_basis == DeploymentBasis.QRT
 
     def test_equipment_is_optional(self):
         """
@@ -146,14 +163,18 @@ class TestIncidentDispatchForm:
             "incident_type": "FLOOD",
             "assignment_volunteer": [str(volunteer.pk)],
             "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+            "assignment_start": ["2026-03-27"],
+            "assignment_end": [""],
+            "assignment_basis": ["QRT"],
             "equipment_items": [equipment.pk],
             "vehicles": [vehicle.pk],
         }
         form = IncidentDispatchForm(data=data, unit=hq)
         assert form.is_valid(), form.errors
-        assert form.cleaned_data["dispatch_assignments"] == [
-            (volunteer, IncidentAssignmentRole.FIREFIGHTER),
-        ]
+        rows = form.cleaned_data["dispatch_assignments"]
+        assert len(rows) == 1
+        assert rows[0].volunteer == volunteer
+        assert rows[0].role == IncidentAssignmentRole.FIREFIGHTER
         assert equipment in form.cleaned_data["equipment_items"]
         assert vehicle in form.cleaned_data["vehicles"]
 
@@ -183,6 +204,9 @@ class TestIncidentDispatchForm:
             "unit": owning.pk,
             "assignment_volunteer": [str(volunteer_other.pk)],
             "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+            "assignment_start": ["2026-03-27"],
+            "assignment_end": [""],
+            "assignment_basis": ["QRT"],
             "equipment_items": [equipment_other.pk],
             "vehicles": [vehicle_other.pk],
         }
@@ -193,9 +217,10 @@ class TestIncidentDispatchForm:
             statewide_resources=True,
         )
         assert form.is_valid(), form.errors
-        assert form.cleaned_data["dispatch_assignments"] == [
-            (volunteer_other, IncidentAssignmentRole.FIREFIGHTER),
-        ]
+        rows = form.cleaned_data["dispatch_assignments"]
+        assert len(rows) == 1
+        assert rows[0].volunteer == volunteer_other
+        assert rows[0].role == IncidentAssignmentRole.FIREFIGHTER
         assert equipment_other in form.cleaned_data["equipment_items"]
         assert vehicle_other in form.cleaned_data["vehicles"]
         # Statewide pools must include the foreign unit's gear in the queryset.
@@ -214,6 +239,9 @@ class TestIncidentDispatchForm:
             "incident_type": "FLOOD",
             "assignment_volunteer": [str(volunteer.pk)],
             "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+            "assignment_start": ["2026-03-27"],
+            "assignment_end": [""],
+            "assignment_basis": ["QRT"],
             "equipment_items": [foreign_equip.pk],
             "vehicles": [foreign_vehicle.pk],
         }
@@ -270,14 +298,18 @@ class TestIncidentDispatchForm:
             "incident_type": "COLLAPSE",
             "assignment_volunteer": [str(volunteer.pk)],
             "assignment_role": [IncidentAssignmentRole.CUTTER],
+            "assignment_start": ["2026-03-27"],
+            "assignment_end": [""],
+            "assignment_basis": ["QRT"],
             "equipment_items": [equipment.pk],
             "vehicles": [vehicle.pk],
         }
         form = IncidentDispatchForm(data=data, unit=unit)
         assert form.is_valid(), form.errors
-        assert form.cleaned_data["dispatch_assignments"] == [
-            (volunteer, IncidentAssignmentRole.CUTTER),
-        ]
+        rows = form.cleaned_data["dispatch_assignments"]
+        assert len(rows) == 1
+        assert rows[0].volunteer == volunteer
+        assert rows[0].role == IncidentAssignmentRole.CUTTER
         assert equipment in form.cleaned_data["equipment_items"]
         assert vehicle in form.cleaned_data["vehicles"]
 
@@ -344,11 +376,18 @@ class TestIncidentEditForm:
             "incident_type": "FLOOD",
             "assignment_volunteer": [],
             "assignment_role": [],
+            "assignment_start": [],
+            "assignment_end": [],
+            "assignment_basis": [],
         }
         form = IncidentEditForm(data=data, instance=incident, incident=incident, unit=unit)
         assert form.is_valid(), form.errors
 
-    def test_excludes_already_assigned_volunteers_from_queryset(self):
+    def test_already_assigned_volunteers_remain_in_dispatch_pool(self):
+        """
+        Edit form keeps already-assigned volunteers available so a recalled
+        person can be redeployed (new duty period on the same assignment).
+        """
         unit = UnitFactory.create()
         incident = IncidentFactory.create(unit=unit)
         assigned = VolunteerFactory.create(unit=unit)
@@ -362,10 +401,14 @@ class TestIncidentEditForm:
         )
         form = IncidentEditForm(instance=incident, incident=incident, unit=unit)
         volunteer_pks = set(form.volunteers_for_dispatch().values_list("pk", flat=True))
-        assert assigned.pk not in volunteer_pks
+        assert assigned.pk in volunteer_pks
         assert available.pk in volunteer_pks
 
-    def test_rejects_already_assigned_volunteer_in_post(self):
+    def test_redeploy_already_assigned_volunteer_appends_period(self):
+        """
+        Posting an already-assigned volunteer on edit is valid and marks the
+        row as append_period_only (role/basis on the parent stay unchanged).
+        """
         unit = UnitFactory.create()
         incident = IncidentFactory.create(unit=unit)
         assigned = VolunteerFactory.create(unit=unit)
@@ -381,10 +424,18 @@ class TestIncidentEditForm:
             "incident_type": incident.incident_type,
             "assignment_volunteer": [str(assigned.pk)],
             "assignment_role": [IncidentAssignmentRole.DRIVER],
+            "assignment_start": ["2026-04-01"],
+            "assignment_end": ["2026-04-05"],
+            "assignment_basis": ["EXTRAORDINARY"],
         }
         form = IncidentEditForm(data=data, instance=incident, incident=incident, unit=unit)
-        assert not form.is_valid()
-        assert "__all__" in form.errors
+        assert form.is_valid(), form.errors
+        rows = form.cleaned_data["dispatch_assignments"]
+        assert len(rows) == 1
+        assert rows[0].volunteer == assigned
+        assert rows[0].append_period_only is True
+        assert rows[0].start_date.isoformat() == "2026-04-01"
+        assert rows[0].end_date.isoformat() == "2026-04-05"
 
 
 class TestIncidentSoiDispatch:
@@ -399,6 +450,9 @@ class TestIncidentSoiDispatch:
             "incident_type": "FLOOD",
             "assignment_volunteer": [str(volunteer.pk)],
             "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+            "assignment_start": ["2026-03-27"],
+            "assignment_end": [""],
+            "assignment_basis": ["QRT"],
         }
         form = IncidentDispatchForm(data=data, unit=unit)
         assert form.is_valid(), form.errors
@@ -414,6 +468,9 @@ class TestIncidentSoiDispatch:
             "incident_type": "FLOOD",
             "assignment_volunteer": [str(volunteer.pk)],
             "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+            "assignment_start": ["2026-03-27"],
+            "assignment_end": [""],
+            "assignment_basis": ["QRT"],
             "assignment_soi": [str(foreign_soi.pk)],
         }
         form = IncidentDispatchForm(data=data, unit=unit_a)
@@ -430,6 +487,9 @@ class TestIncidentSoiDispatch:
             "incident_type": "FLOOD",
             "assignment_volunteer": [str(volunteer.pk)],
             "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+            "assignment_start": ["2026-03-27"],
+            "assignment_end": [""],
+            "assignment_basis": ["QRT"],
             "assignment_soi": [str(child_soi.pk)],
         }
         form = IncidentDispatchForm(data=data, unit=hq)
@@ -447,6 +507,9 @@ class TestIncidentSoiDispatch:
             "unit": owning.pk,
             "assignment_volunteer": [str(volunteer.pk)],
             "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+            "assignment_start": ["2026-03-27"],
+            "assignment_end": [""],
+            "assignment_basis": ["QRT"],
             "assignment_soi": [str(remote_soi.pk)],
         }
         form = IncidentDispatchForm(

@@ -27,6 +27,8 @@ Three forms handle the Unit In-Charge's incident workflow:
         request.FILES.getlist("files") in the view.
 """
 
+from dataclasses import dataclass
+from datetime import date
 from itertools import zip_longest
 
 from django import forms
@@ -58,11 +60,14 @@ class MultipleFileInput(forms.FileInput):
 from civil_defence_app.equipment.models import Equipment
 from civil_defence_app.fleet.models import Vehicle
 from civil_defence_app.personnel.models import Soi
-from civil_defence_app.personnel.models import Unit
+from civil_defence_app.units.models import Unit
 from civil_defence_app.personnel.models import Volunteer
 from civil_defence_app.personnel.volunteer_scope import volunteer_name_order
 
+from .models import DeploymentBasis
 from .models import Incident
+from .models import IncidentAssignment
+from .models import IncidentAssignmentPeriod
 from .models import IncidentAssignmentRole
 from .models import IncidentLog
 from .models import IncidentStatus
@@ -85,6 +90,33 @@ def _multi_value_list(data, key: str) -> list:
     return [raw]
 
 
+def _parse_optional_date(raw: str):
+    """Parse YYYY-MM-DD; empty string → None. Raises ValueError on bad input."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    return date.fromisoformat(text)
+
+
+@dataclass(frozen=True)
+class DispatchAssignmentRow:
+    """
+    One volunteer row from the dispatch / edit form after cleaning.
+
+    Parallel POST keys: assignment_volunteer, assignment_role,
+    assignment_start, assignment_end, assignment_basis.
+    """
+
+    volunteer: Volunteer
+    role: str
+    start_date: date
+    end_date: date | None
+    deployment_basis: str
+    # True when this volunteer already has an IncidentAssignment on the
+    # incident being edited — the view should append a period only.
+    append_period_only: bool = False
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # INCIDENT DISPATCH FORM
 # ─────────────────────────────────────────────────────────────────────────────
@@ -96,10 +128,10 @@ class IncidentDispatchForm(forms.ModelForm):
 
     How it works:
       - Volunteer dispatch is *not* a ModelForm field: the template posts
-        parallel lists ``assignment_volunteer`` (primary keys) and
-        ``assignment_role`` (IncidentAssignmentRole values).  :meth:`clean`
-        zips them into ``cleaned_data["dispatch_assignments"]`` as
-        ``list[tuple[Volunteer, str]]``.
+        parallel lists ``assignment_volunteer``, ``assignment_role``,
+        ``assignment_start``, ``assignment_end``, and ``assignment_basis``.
+        :meth:`clean` zips them into ``cleaned_data["dispatch_assignments"]``
+        as ``list[DispatchAssignmentRow]``.
 
       - The extra fields ``equipment_items`` and ``vehicles`` are not on the
         Incident model; the view creates IncidentEquipment / IncidentVehicle
@@ -227,7 +259,7 @@ class IncidentDispatchForm(forms.ModelForm):
 
         Parameters
         ----------
-        unit : personnel.Unit | None
+        unit : units.Unit | None
             Owning unit for the incident (UIC home unit, or Admin pick).
         statewide_resources : bool
             When True (Admin), volunteers, equipment, and vehicles are statewide.
@@ -485,18 +517,69 @@ class IncidentDispatchForm(forms.ModelForm):
             for value, label in self.assignment_role_choices
         ]
 
+    @property
+    def assignment_basis_choices(self):
+        """(value, label) for DeploymentBasis — template basis <select>s."""
+        return DeploymentBasis.choices
+
+    def assignment_basis_choices_json(self) -> list[dict[str, str]]:
+        """Per-row deployment-basis options as {v, l} for json_script."""
+        return [
+            {"v": str(value), "l": str(label)}
+            for value, label in self.assignment_basis_choices
+        ]
+
+    def default_assignment_start_iso(self) -> str:
+        """
+        Default duty start for new volunteer rows (YYYY-MM-DD).
+
+        Prefers the incident start_time on edit / bound instances; otherwise
+        today's local date so create-dispatch rows are never empty.
+        """
+        start_time = None
+        if getattr(self, "instance", None) is not None and self.instance.pk:
+            start_time = self.instance.start_time
+        if start_time is None and self.is_bound:
+            raw = self.data.get("start_time")
+            if raw:
+                try:
+                    # datetime-local posts as YYYY-MM-DDTHH:MM
+                    return str(raw)[:10]
+                except (TypeError, ValueError):
+                    pass
+        if start_time is not None:
+            if timezone.is_naive(start_time):
+                start_time = timezone.make_aware(
+                    start_time,
+                    timezone.get_current_timezone(),
+                )
+            return timezone.localtime(start_time).date().isoformat()
+        return timezone.localdate().isoformat()
+
     def posted_dispatch_rows(self) -> list[dict[str, str]]:
         """
         After a failed POST, rebuild assignment rows so the user does not lose
-        their volunteer picks (each dict: value=PK, label=name, role=role value).
+        their volunteer picks (each dict includes role, start, end, basis).
         """
         if not self.is_bound:
             return []
         ids = _multi_value_list(self.data, "assignment_volunteer")
         roles = _multi_value_list(self.data, "assignment_role")
+        starts = _multi_value_list(self.data, "assignment_start")
+        ends = _multi_value_list(self.data, "assignment_end")
+        bases = _multi_value_list(self.data, "assignment_basis")
         rows: list[dict[str, str]] = []
         default_role = IncidentAssignmentRole.FIREFIGHTER
-        for pk_str, role in zip_longest(ids, roles, fillvalue=""):
+        default_basis = DeploymentBasis.QRT
+        default_start = self.default_assignment_start_iso()
+        for pk_str, role, start, end, basis in zip_longest(
+            ids,
+            roles,
+            starts,
+            ends,
+            bases,
+            fillvalue="",
+        ):
             if not pk_str:
                 continue
             display_name = str(pk_str)
@@ -508,6 +591,9 @@ class IncidentDispatchForm(forms.ModelForm):
                         "value": str(pk_str),
                         "label": display_name,
                         "role": role or default_role,
+                        "start": start or default_start,
+                        "end": end or "",
+                        "basis": basis or default_basis,
                     },
                 )
                 continue
@@ -520,14 +606,119 @@ class IncidentDispatchForm(forms.ModelForm):
                     "value": str(pk_int),
                     "label": display_name,
                     "role": role or default_role,
+                    "start": start or default_start,
+                    "end": end or "",
+                    "basis": basis or default_basis,
                 },
+            )
+        return rows
+
+    def _parse_dispatch_assignment_rows(
+        self,
+        *,
+        require_at_least_one: bool,
+        allow_existing_assignees: bool,
+    ) -> list[DispatchAssignmentRow]:
+        """
+        Shared POST parsing for create and edit volunteer dispatch rows.
+
+        When ``allow_existing_assignees`` is True (edit), an already-assigned
+        volunteer becomes an append-period row rather than a ValidationError.
+        """
+        raw_ids = _multi_value_list(self.data, "assignment_volunteer")
+        raw_roles = _multi_value_list(self.data, "assignment_role")
+        raw_starts = _multi_value_list(self.data, "assignment_start")
+        raw_ends = _multi_value_list(self.data, "assignment_end")
+        raw_bases = _multi_value_list(self.data, "assignment_basis")
+
+        n = len(raw_ids)
+        if len(raw_roles) != n or len(raw_starts) != n or len(raw_ends) != n or len(raw_bases) != n:
+            raise ValidationError(
+                _(
+                    "Each dispatched volunteer must have a role, duty start, "
+                    "duty end (optional), and deployment basis."
+                ),
+            )
+
+        if not raw_ids:
+            if require_at_least_one:
+                raise ValidationError(_("Add at least one volunteer to dispatch."))
+            return []
+
+        if len(raw_ids) != len(set(raw_ids)):
+            raise ValidationError(_("The same volunteer cannot be added twice."))
+
+        valid_roles = {choice for choice, _label in IncidentAssignmentRole.choices}
+        valid_bases = {choice for choice, _label in DeploymentBasis.choices}
+
+        parsed_ids: list[int] = []
+        for pk_str in raw_ids:
+            try:
+                parsed_ids.append(int(pk_str))
+            except (TypeError, ValueError) as exc:
+                raise ValidationError(_("Invalid volunteer selection.")) from exc
+
+        already_assigned: set[int] = set()
+        incident = getattr(self, "_incident", None)
+        if allow_existing_assignees and incident is not None:
+            # Edit / redeploy: same volunteer is OK — view appends a period.
+            already_assigned = set(
+                incident.assignments.values_list("volunteer_id", flat=True),
+            )
+
+        allowed_volunteers = {
+            v.pk: v
+            for v in self._volunteer_pool_queryset().filter(pk__in=parsed_ids)
+        }
+
+        rows: list[DispatchAssignmentRow] = []
+        for pk, role, start_raw, end_raw, basis in zip(
+            parsed_ids,
+            raw_roles,
+            raw_starts,
+            raw_ends,
+            raw_bases,
+            strict=True,
+        ):
+            volunteer = allowed_volunteers.get(pk)
+            if volunteer is None:
+                raise ValidationError(
+                    _("Unknown or inactive volunteer selected for this unit."),
+                )
+            if role not in valid_roles:
+                raise ValidationError(_("Invalid role selection."))
+            if basis not in valid_bases:
+                raise ValidationError(_("Invalid deployment basis."))
+            try:
+                start_date = _parse_optional_date(start_raw)
+            except ValueError as exc:
+                raise ValidationError(_("Invalid duty start date.")) from exc
+            if start_date is None:
+                raise ValidationError(_("Each volunteer needs a duty start date."))
+            try:
+                end_date = _parse_optional_date(end_raw)
+            except ValueError as exc:
+                raise ValidationError(_("Invalid duty end date.")) from exc
+            if end_date is not None and end_date < start_date:
+                raise ValidationError(
+                    _("Duty end date cannot be before duty start date."),
+                )
+            append_only = pk in already_assigned
+            rows.append(
+                DispatchAssignmentRow(
+                    volunteer=volunteer,
+                    role=role,
+                    start_date=start_date,
+                    end_date=end_date,
+                    deployment_basis=basis,
+                    append_period_only=append_only,
+                ),
             )
         return rows
 
     def clean(self):
         """
-        Build ``dispatch_assignments`` from POST lists ``assignment_volunteer``
-        and ``assignment_role`` (same length, one role per volunteer).
+        Build ``dispatch_assignments`` from the parallel POST volunteer lists.
 
         Volunteer PKs are re-checked against the Admin/UIC pool so crafted
         POSTs cannot enrol out-of-scope people.
@@ -544,49 +735,10 @@ class IncidentDispatchForm(forms.ModelForm):
         if self._unit is None:
             raise ValidationError(_("Cannot validate dispatch without a unit context."))
 
-        raw_ids = _multi_value_list(self.data, "assignment_volunteer")
-        raw_roles = _multi_value_list(self.data, "assignment_role")
-
-        if len(raw_ids) != len(raw_roles):
-            raise ValidationError(
-                _("Each dispatched volunteer must have exactly one role selected."),
-            )
-
-        if not raw_ids:
-            raise ValidationError(
-                _("Add at least one volunteer to dispatch."),
-            )
-
-        if len(raw_ids) != len(set(raw_ids)):
-            raise ValidationError(_("The same volunteer cannot be added twice."))
-
-        valid_roles = {choice for choice, _label in IncidentAssignmentRole.choices}
-
-        parsed_ids: list[int] = []
-        for pk_str in raw_ids:
-            try:
-                parsed_ids.append(int(pk_str))
-            except (TypeError, ValueError) as exc:
-                raise ValidationError(_("Invalid volunteer selection.")) from exc
-
-        # Same Admin/UIC scope as autocomplete — never trust client-only filters.
-        allowed_volunteers = {
-            v.pk: v
-            for v in self._volunteer_pool_queryset().filter(pk__in=parsed_ids)
-        }
-
-        pairs: list[tuple[Volunteer, str]] = []
-        for pk, role in zip(parsed_ids, raw_roles, strict=True):
-            volunteer = allowed_volunteers.get(pk)
-            if volunteer is None:
-                raise ValidationError(
-                    _("Unknown or inactive volunteer selected for this unit."),
-                )
-            if role not in valid_roles:
-                raise ValidationError(_("Invalid role selection."))
-            pairs.append((volunteer, role))
-
-        cleaned_data["dispatch_assignments"] = pairs
+        cleaned_data["dispatch_assignments"] = self._parse_dispatch_assignment_rows(
+            require_at_least_one=True,
+            allow_existing_assignees=False,
+        )
         return self._clean_dispatch_soi_assignments(cleaned_data)
 
 
@@ -607,8 +759,10 @@ class IncidentEditForm(IncidentDispatchForm):
     Differences from IncidentDispatchForm:
       - Bound to an existing Incident instance (ModelForm update, not create).
       - New volunteer assignments are optional — the UIC may only edit text fields.
-      - Volunteers / equipment / vehicles already linked to the incident are
-        excluded from the pick-lists so duplicates cannot be added.
+      - Selecting a volunteer already on the incident appends a new duty period
+        (redeploy after recall). Role/basis on that POST are ignored for the
+        existing assignment row.
+      - Equipment / vehicles already linked are excluded from the pick-lists.
     """
 
     def __init__(
@@ -661,16 +815,6 @@ class IncidentEditForm(IncidentDispatchForm):
         self.fields["equipment_items"].label = _("Additional Equipment (optional)")
         self.fields["vehicles"].label = _("Additional Vehicles (optional)")
 
-    def volunteers_for_dispatch(self):
-        qs = super().volunteers_for_dispatch()
-        if self._incident:
-            assigned_ids = self._incident.assignments.values_list(
-                "volunteer_id",
-                flat=True,
-            )
-            qs = qs.exclude(pk__in=assigned_ids)
-        return qs
-
     def sois_for_dispatch(self):
         """Exclude SOIs already assigned to this incident from the empty-state pool."""
         qs = super().sois_for_dispatch()
@@ -688,61 +832,10 @@ class IncidentEditForm(IncidentDispatchForm):
         if self._unit is None:
             raise ValidationError(_("Cannot validate dispatch without a unit context."))
 
-        raw_ids = _multi_value_list(self.data, "assignment_volunteer")
-        raw_roles = _multi_value_list(self.data, "assignment_role")
-
-        if len(raw_ids) != len(raw_roles):
-            raise ValidationError(
-                _("Each dispatched volunteer must have exactly one role selected."),
-            )
-
-        if len(raw_ids) != len(set(raw_ids)):
-            raise ValidationError(_("The same volunteer cannot be added twice."))
-
-        if not raw_ids:
-            cleaned_data["dispatch_assignments"] = []
-        else:
-            valid_roles = {choice for choice, _label in IncidentAssignmentRole.choices}
-
-            parsed_ids: list[int] = []
-            for pk_str in raw_ids:
-                try:
-                    parsed_ids.append(int(pk_str))
-                except (TypeError, ValueError) as exc:
-                    raise ValidationError(_("Invalid volunteer selection.")) from exc
-
-            if self._incident:
-                already_assigned = set(
-                    self._incident.assignments.values_list("volunteer_id", flat=True),
-                )
-                overlap = already_assigned.intersection(parsed_ids)
-                if overlap:
-                    raise ValidationError(
-                        _(
-                            "One or more selected volunteers are already assigned "
-                            "to this incident.",
-                        ),
-                    )
-
-            # Use the base pool (not volunteers_for_dispatch) so already-assigned
-            # people hit the explicit overlap error above instead of "unknown".
-            allowed_volunteers = {
-                v.pk: v
-                for v in self._volunteer_pool_queryset().filter(pk__in=parsed_ids)
-            }
-
-            pairs: list[tuple[Volunteer, str]] = []
-            for pk, role in zip(parsed_ids, raw_roles, strict=True):
-                volunteer = allowed_volunteers.get(pk)
-                if volunteer is None:
-                    raise ValidationError(
-                        _("Unknown or inactive volunteer selected for this unit."),
-                    )
-                if role not in valid_roles:
-                    raise ValidationError(_("Invalid role selection."))
-                pairs.append((volunteer, role))
-
-            cleaned_data["dispatch_assignments"] = pairs
+        cleaned_data["dispatch_assignments"] = self._parse_dispatch_assignment_rows(
+            require_at_least_one=False,
+            allow_existing_assignees=True,
+        )
 
         # SOI optional extras — reject already-assigned SOIs on this incident.
         raw_soi_ids = _multi_value_list(self.data, "assignment_soi")
@@ -765,6 +858,47 @@ class IncidentEditForm(IncidentDispatchForm):
                 )
 
         return self._clean_dispatch_soi_assignments(cleaned_data)
+
+
+class IncidentAssignmentPeriodForm(forms.ModelForm):
+    """
+    Edit or create one duty period on the incident detail page.
+
+    Used for in-place period management (recall / redeploy corrections).
+    """
+
+    class Meta:
+        model = IncidentAssignmentPeriod
+        fields = ["start_date", "end_date"]
+        widgets = {
+            "start_date": forms.DateInput(
+                attrs={"class": "form-control form-control-sm", "type": "date"},
+            ),
+            "end_date": forms.DateInput(
+                attrs={"class": "form-control form-control-sm", "type": "date"},
+            ),
+        }
+
+    def clean(self):
+        cleaned = super().clean()
+        start = cleaned.get("start_date")
+        end = cleaned.get("end_date")
+        if start and end and end < start:
+            raise ValidationError(_("End date cannot be before start date."))
+        return cleaned
+
+
+class IncidentAssignmentBasisForm(forms.ModelForm):
+    """Update deployment basis (QRT vs extraordinary) on an existing assignment."""
+
+    class Meta:
+        model = IncidentAssignment
+        fields = ["deployment_basis"]
+        widgets = {
+            "deployment_basis": forms.Select(
+                attrs={"class": "form-select form-select-sm"},
+            ),
+        }
 
 
 # ─────────────────────────────────────────────────────────────────────────────

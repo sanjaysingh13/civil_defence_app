@@ -224,10 +224,12 @@
                 </span>
                 <p class="form-text text-muted small mb-2">
                   {% if is_edit %}
-                    Search by name to add more responders for day two or later. Leave empty if you
-                    are only updating incident details.
+                    Search by name to add responders or to redeploy someone already on this
+                    incident (adds a new duty period). Set start/end dates for each stint;
+                    leave end blank if they stay until the incident closes.
                   {% else %}
-                    Search by name to add someone, choose their role for this incident, then remove with × if needed.
+                    Search by name, choose role and QRT vs extraordinary, set duty dates,
+                    then remove with × if needed. Leave end blank for “until closed”.
                     At least one volunteer is required.
                   {% endif %}
                 </p>
@@ -345,6 +347,8 @@
   {{ form.posted_dispatch_rows|json_script:"id-dispatch-rows-initial" }}
   {{ form.posted_soi_dispatch_rows|json_script:"id-dispatch-soi-rows-initial" }}
   {{ form.assignment_role_choices_json|json_script:"id-dispatch-roles" }}
+  {{ form.assignment_basis_choices_json|json_script:"id-dispatch-bases" }}
+  {{ form.default_assignment_start_iso|json_script:"id-dispatch-default-start" }}
   {{ form.selected_equipment_chips|json_script:"id-equipment-chips-initial" }}
   {{ form.selected_vehicle_chips|json_script:"id-vehicles-chips-initial" }}
   <script>
@@ -477,12 +481,18 @@
           });
         }
 
-        // ── Volunteers (role rows) ───────────────────────────────────────────
+        // ── Volunteers (role + duty period + basis rows) ─────────────────────
         var $rowsHost = $("#id_dispatch_assignment_rows");
         var $volInput = $("#id_volunteers_autocomplete");
         if ($rowsHost.length && $volInput.length) {
           var volSearchUrl = "{% url 'personnel:volunteer-search' %}";
           var roleChoices = parseJsonScript("id-dispatch-roles");
+          var basisChoices = parseJsonScript("id-dispatch-bases");
+          // json_script wraps a JSON string; default start is a plain date string.
+          var defaultStart = parseJsonScript("id-dispatch-default-start") || "";
+          if (typeof defaultStart !== "string") {
+            defaultStart = String(defaultStart || "");
+          }
 
           function selectedVolIds() {
             var ids = [];
@@ -510,24 +520,67 @@
             return $sel;
           }
 
-          function addVolRow(label, value, roleValue) {
+          function buildBasisSelect(selectedValue) {
+            var $sel = $('<select name="assignment_basis" class="form-select form-select-sm" aria-label="Deployment basis"></select>');
+            var matched = false;
+            for (var i = 0; i < basisChoices.length; i++) {
+              var bc = basisChoices[i];
+              var $opt = $("<option></option>").attr("value", bc.v).text(bc.l);
+              if (selectedValue && bc.v === selectedValue) {
+                $opt.prop("selected", true);
+                matched = true;
+              }
+              $sel.append($opt);
+            }
+            if (!matched && $sel.find("option").length) {
+              $sel.find("option").first().prop("selected", true);
+            }
+            return $sel;
+          }
+
+          function addVolRow(label, value, roleValue, startValue, endValue, basisValue) {
             var $row = $('<div class="dispatch-assignment-row border rounded p-2 bg-light"></div>');
             var $hidden = $('<input type="hidden" name="assignment_volunteer" />').attr("value", value);
-            var $name = $('<span class="badge bg-secondary me-2 align-middle"></span>').text(label);
-            var $roleWrap = $('<div class="d-inline-block align-middle" style="min-width: 11rem;"></div>');
+            var $top = $('<div class="d-flex flex-wrap align-items-center gap-2 mb-2"></div>');
+            var $name = $('<span class="badge bg-secondary"></span>').text(label);
+            var $roleWrap = $('<div style="min-width: 10rem;"></div>');
             $roleWrap.append(buildRoleSelect(roleValue || ""));
-            var $btn = $('<button type="button" class="btn btn-sm btn-outline-danger ms-2 align-middle" aria-label="Remove volunteer">×</button>');
+            var $basisWrap = $('<div style="min-width: 9rem;"></div>');
+            $basisWrap.append(buildBasisSelect(basisValue || ""));
+            var $btn = $('<button type="button" class="btn btn-sm btn-outline-danger ms-auto" aria-label="Remove volunteer">×</button>');
             $btn.on("click", function() {
               $row.remove();
               $volInput.removeClass("is-invalid");
             });
-            $row.append($hidden, $name, $roleWrap, $btn);
+            $top.append($name, $roleWrap, $basisWrap, $btn);
+
+            var $dates = $('<div class="d-flex flex-wrap align-items-center gap-2 small"></div>');
+            var $start = $('<input type="date" name="assignment_start" class="form-control form-control-sm" aria-label="Duty start" required />');
+            $start.attr("value", startValue || defaultStart);
+            var $end = $('<input type="date" name="assignment_end" class="form-control form-control-sm" aria-label="Duty end (optional)" />');
+            $end.attr("value", endValue || "");
+            $dates.append(
+              $('<span class="text-muted">From</span>'),
+              $start,
+              $('<span class="text-muted">to</span>'),
+              $end,
+              $('<span class="text-muted">(blank = until closed)</span>')
+            );
+
+            $row.append($hidden, $top, $dates);
             $rowsHost.append($row);
           }
 
           var initialVol = parseJsonScript("id-dispatch-rows-initial");
           for (var vk = 0; vk < initialVol.length; vk++) {
-            addVolRow(initialVol[vk].label, initialVol[vk].value, initialVol[vk].role);
+            addVolRow(
+              initialVol[vk].label,
+              initialVol[vk].value,
+              initialVol[vk].role,
+              initialVol[vk].start,
+              initialVol[vk].end,
+              initialVol[vk].basis
+            );
           }
 
           $volInput.autocomplete({
@@ -535,6 +588,8 @@
             source: function(request, response) {
               $.getJSON(volSearchUrl, { q: request.term })
                 .done(function(data) {
+                  // Only block volunteers already in *this form's* rows so
+                  // edit can redeploy people who are already on the incident.
                   var taken = selectedVolIds();
                   var out = (data.results || []).filter(function(item) {
                     return taken.indexOf(String(item.id)) === -1;

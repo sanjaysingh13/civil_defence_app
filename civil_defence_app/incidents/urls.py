@@ -108,4 +108,24 @@ urlpatterns = [
         views.IncidentAssignmentDeleteView.as_view(),
         name="incident-assignment-delete",
     ),
+    path(
+        "assignments/<int:pk>/periods/add/",
+        views.IncidentAssignmentPeriodCreateView.as_view(),
+        name="incident-assignment-period-add",
+    ),
+    path(
+        "assignments/<int:pk>/basis/",
+        views.IncidentAssignmentBasisUpdateView.as_view(),
+        name="incident-assignment-basis",
+    ),
+    path(
+        "assignment-periods/<int:pk>/edit/",
+        views.IncidentAssignmentPeriodUpdateView.as_view(),
+        name="incident-assignment-period-edit",
+    ),
+    path(
+        "assignment-periods/<int:pk>/delete/",
+        views.IncidentAssignmentPeriodDeleteView.as_view(),
+        name="incident-assignment-period-delete",
+    ),
 ]

@@ -180,6 +180,9 @@ class TestIncidentDispatchView:
                 "incident_type": "FLOOD",
                 "assignment_volunteer": [str(volunteer.pk)],
                 "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+                "assignment_start": ["2026-03-27"],
+                "assignment_end": [""],
+                "assignment_basis": ["QRT"],
             },
         )
         assert Incident.objects.count() == initial_count + 1
@@ -206,6 +209,9 @@ class TestIncidentDispatchView:
                     IncidentAssignmentRole.DRIVER,
                     IncidentAssignmentRole.SCUBA_DIVER,
                 ],
+                "assignment_start": ["2026-03-27", "2026-03-27"],
+                "assignment_end": ["", ""],
+                "assignment_basis": ["QRT", "QRT"],
             },
         )
         incident = Incident.objects.latest("created_at")
@@ -236,6 +242,9 @@ class TestIncidentDispatchView:
                 "incident_type": "FIRE",
                 "assignment_volunteer": [str(volunteer.pk)],
                 "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+                "assignment_start": ["2026-03-27"],
+                "assignment_end": [""],
+                "assignment_basis": ["QRT"],
             },
         )
         incident = Incident.objects.latest("created_at")
@@ -259,6 +268,9 @@ class TestIncidentDispatchView:
                 "incident_type": "FLOOD",
                 "assignment_volunteer": [],
                 "assignment_role": [],
+                "assignment_start": [],
+                "assignment_end": [],
+                "assignment_basis": [],
             },
         )
         assert response.status_code == 200
@@ -282,6 +294,9 @@ class TestIncidentDispatchView:
                 "incident_type": "FIRE",
                 "assignment_volunteer": [str(volunteer.pk)],
                 "assignment_role": [IncidentAssignmentRole.CUTTER],
+                "assignment_start": ["2026-03-27"],
+                "assignment_end": [""],
+                "assignment_basis": ["QRT"],
                 "equipment_items": [equip.pk],
             },
         )
@@ -308,6 +323,9 @@ class TestIncidentDispatchView:
                 "incident_type": "ACCIDENT",
                 "assignment_volunteer": [str(volunteer.pk)],
                 "assignment_role": [IncidentAssignmentRole.DRIVER],
+                "assignment_start": ["2026-03-27"],
+                "assignment_end": [""],
+                "assignment_basis": ["QRT"],
                 "vehicles": [vehicle.pk],
             },
         )
@@ -442,6 +460,9 @@ class TestIncidentEditView:
                 "description": "Water level still rising on day two.",
                 "assignment_volunteer": [str(vol2.pk)],
                 "assignment_role": [IncidentAssignmentRole.RESCUE],
+                "assignment_start": ["2026-03-27"],
+                "assignment_end": [""],
+                "assignment_basis": ["QRT"],
             },
         )
         assert response.status_code == 302
@@ -467,6 +488,9 @@ class TestIncidentEditView:
                 "incident_type": incident.incident_type,
                 "assignment_volunteer": [],
                 "assignment_role": [],
+                "assignment_start": [],
+                "assignment_end": [],
+                "assignment_basis": [],
             },
         )
         assert response.status_code == 302
@@ -797,6 +821,9 @@ class TestAdminIncidentDispatch:
                 "incident_type": "FIRE",
                 "assignment_volunteer": [str(volunteer.pk)],
                 "assignment_role": [IncidentAssignmentRole.FIREFIGHTER],
+                "assignment_start": ["2026-03-27"],
+                "assignment_end": [""],
+                "assignment_basis": ["QRT"],
             },
         )
 

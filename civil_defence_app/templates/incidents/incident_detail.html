@@ -219,10 +219,11 @@
                 <tr>
                   <th>#</th>
                   <th>Name</th>
-                  <th>Role in Incident</th>
-                  <th>Notes</th>
+                  <th>Role</th>
+                  <th>Basis</th>
+                  <th>Duty periods</th>
+                  <th class="text-center">Days</th>
                   <th>Assigned by</th>
-                  {# Actions column for Admin / owning UIC / superuser. #}
                   {% if can_delete_assignments %}
                     <th class="text-end">Actions</th>
                   {% endif %}
@@ -232,12 +233,81 @@
                 {% for a in incident.assignments.all %}
                   <tr>
                     <td class="text-muted">{{ forloop.counter }}</td>
-                    {# Name links to the volunteer detail page (same pattern as bandobust). #}
                     <td class="fw-semibold">
                       <a href="{% url 'personnel:volunteer-detail' a.volunteer.pk %}">{{ a.volunteer.name }}</a>
                     </td>
                     <td>{{ a.get_role_display }}</td>
-                    <td>{{ a.notes|default:"—"|truncatechars:60 }}</td>
+                    <td>
+                      {% if can_delete_assignments %}
+                        <form method="post"
+                              action="{% url 'incidents:incident-assignment-basis' a.pk %}"
+                              class="d-flex gap-1 align-items-center">
+                          {% csrf_token %}
+                          <select name="deployment_basis" class="form-select form-select-sm" style="min-width: 8rem;">
+                            {% for value, label in deployment_basis_choices %}
+                              <option value="{{ value }}" {% if a.deployment_basis == value %}selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                          </select>
+                          <button type="submit" class="btn btn-outline-secondary btn-sm">Save</button>
+                        </form>
+                      {% else %}
+                        {{ a.get_deployment_basis_display }}
+                      {% endif %}
+                    </td>
+                    <td>
+                      <ul class="list-unstyled mb-1">
+                        {% for p in a.periods.all %}
+                          <li class="mb-1">
+                            {% if can_delete_assignments %}
+                              <form method="post"
+                                    action="{% url 'incidents:incident-assignment-period-edit' p.pk %}"
+                                    class="d-flex flex-wrap gap-1 align-items-center">
+                                {% csrf_token %}
+                                <input type="date" name="start_date" class="form-control form-control-sm"
+                                       style="width: auto;" value="{{ p.start_date|date:'Y-m-d' }}" required />
+                                <span class="text-muted">–</span>
+                                <input type="date" name="end_date" class="form-control form-control-sm"
+                                       style="width: auto;"
+                                       value="{% if p.end_date %}{{ p.end_date|date:'Y-m-d' }}{% endif %}" />
+                                <button type="submit" class="btn btn-outline-secondary btn-sm">Save</button>
+                              </form>
+                              <form method="post"
+                                    action="{% url 'incidents:incident-assignment-period-delete' p.pk %}"
+                                    class="d-inline"
+                                    onsubmit="return confirm('Remove this duty period?');">
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-link btn-sm text-danger p-0">Remove period</button>
+                              </form>
+                            {% else %}
+                              {{ p.start_date|date:"d M Y" }}
+                              –
+                              {% if p.end_date %}
+                                {{ p.end_date|date:"d M Y" }}
+                              {% else %}
+                                <span class="text-muted">until closed</span>
+                              {% endif %}
+                              <span class="text-muted">({{ p.inclusive_duty_days }}d)</span>
+                            {% endif %}
+                          </li>
+                        {% empty %}
+                          <li class="text-muted">No periods recorded</li>
+                        {% endfor %}
+                      </ul>
+                      {% if can_delete_assignments %}
+                        <form method="post"
+                              action="{% url 'incidents:incident-assignment-period-add' a.pk %}"
+                              class="d-flex flex-wrap gap-1 align-items-center mt-1">
+                          {% csrf_token %}
+                          <input type="date" name="start_date" class="form-control form-control-sm"
+                                 style="width: auto;" required />
+                          <span class="text-muted">–</span>
+                          <input type="date" name="end_date" class="form-control form-control-sm"
+                                 style="width: auto;" />
+                          <button type="submit" class="btn btn-outline-primary btn-sm">Add period</button>
+                        </form>
+                      {% endif %}
+                    </td>
+                    <td class="text-center fw-semibold">{{ a.duty_days }}</td>
                     <td class="text-muted">
                       {% if a.assigned_by %}
                         {{ a.assigned_by.name|default:a.assigned_by.username }}
@@ -247,7 +317,6 @@
                     </td>
                     {% if can_delete_assignments %}
                       <td class="text-end text-nowrap">
-                        {# Inline POST + CSRF: no confirm page; server re-checks permission. #}
                         <form method="post"
                               action="{% url 'incidents:incident-assignment-delete' a.pk %}"
                               class="d-inline"
@@ -277,7 +346,6 @@
                     <tr>
                       <th>Equipment</th>
                       <th class="text-center">Qty</th>
-                      <th class="text-center">Returned</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -285,13 +353,6 @@
                       <tr>
                         <td>{{ ea.equipment.name }}</td>
                         <td class="text-center">{{ ea.quantity_deployed }}</td>
-                        <td class="text-center">
-                          {% if ea.returned %}
-                            <span class="badge bg-success">Yes</span>
-                          {% else %}
-                            <span class="badge bg-warning text-dark">No</span>
-                          {% endif %}
-                        </td>
                       </tr>
                     {% endfor %}
                   </tbody>
@@ -312,7 +373,6 @@
                     <tr>
                       <th>Vehicle</th>
                       <th>Dispatched</th>
-                      <th>Returned</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -327,13 +387,6 @@
                             {{ va.dispatched_at|date:"d M H:i" }}
                           {% else %}
                             —
-                          {% endif %}
-                        </td>
-                        <td class="small text-muted">
-                          {% if va.returned_at %}
-                            {{ va.returned_at|date:"d M H:i" }}
-                          {% else %}
-                            <span class="text-warning">In field</span>
                           {% endif %}
                         </td>
                       </tr>

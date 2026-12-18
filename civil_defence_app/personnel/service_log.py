@@ -1,18 +1,19 @@
 """
 Service log helpers for volunteers.
 
-Days *served* (wage basis) come from four non-overlapping sources:
+Days *served* (wage basis) come from:
 
-  * OFFICE    — monthly CSV with nature_of_duty = O
-  * QRT       — monthly CSV with nature_of_duty = Q
-  * BANDOBUST — inclusive calendar days from BandobustDuty start–end
-  * TRAINING  — inclusive calendar days from TrainingInstance start–end
-                (via TrainingAttendance; not entered in the monthly CSV)
+  * OFFICE         — monthly CSV with nature_of_duty = O
+  * QRT            — monthly CSV with nature_of_duty = Q
+  * BANDOBUST      — inclusive calendar days from BandobustDuty start–end
+  * TRAINING       — inclusive calendar days from TrainingInstance start–end
+                     (via TrainingAttendance; not entered in the monthly CSV)
+  * EXTRAORDINARY  — incident assignment periods with deployment_basis =
+                     EXTRAORDINARY (force beyond available QRTs)
 
-OPERATIONAL (incident assignment) rows still appear in the deployment log and
-as an informational ``operational_days`` column, but they do **not** add to
-``total_days``. Incidents show operational experience; they are not days served
-unless a future extraordinary-deployment flag is added (see IncidentAssignment TODO).
+OPERATIONAL (QRT-basis incident periods) still appear in the deployment log
+and as an informational ``operational_days`` column, but they do **not** add
+to ``total_days`` (QRT wages already come from the monthly CSV).
 
 When a volunteer is on training, Office/QRT CSV days for that month should be
 reduced manually so the duties do not double-count (operational practice).
@@ -33,7 +34,6 @@ from typing import Any
 
 from django.utils import timezone
 
-from civil_defence_app.incidents.models import IncidentStatus
 from civil_defence_app.personnel.models import DutyNature
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -47,7 +47,8 @@ class ServiceLogRow:
     One deployment segment shown on the volunteer detail page.
 
     deployment_kind values:
-      OPERATIONAL — incident team deployment (informational; not in total)
+      OPERATIONAL — QRT-basis incident period (informational; not in total)
+      EXTRAORDINARY — extraordinary incident period (counts toward total)
       OFFICE      — monthly CSV Office (O)
       QRT         — monthly CSV QRT (Q)
       BANDOBUST   — BandobustDuty date range (counts toward total)
@@ -56,7 +57,7 @@ class ServiceLogRow:
     When office_days_credited and office_credit_year are set (OFFICE/QRT), the
     year summary adds that many days to the matching column for that year only.
 
-    period_end is None when still open (ongoing incident).
+    period_end is None when still open (ongoing incident, no end_date yet).
 
     assigned_by_display is the UIC or HQ Admin who authorized the duty.
     """
@@ -135,52 +136,48 @@ def build_service_log_rows(volunteer) -> list[ServiceLogRow]:
     Collect operational, monthly (Office/QRT), Bandobust, and Training rows.
 
     Expects prefetch_related on incident_assignments__incident,
-    office_duty_months, bandobust_assignments__bandobust, and
+    incident_assignments__periods, office_duty_months,
+    bandobust_assignments__bandobust, and
     training_attendances__training_instance__training when callers optimize.
     """
     rows: list[ServiceLogRow] = []
 
-    # ── Incident assignments (experience log only; not days served) ───────────
+    # ── Incident assignment periods (one log row per stint) ───────────────────
     for assignment in volunteer.incident_assignments.all():
         incident = assignment.incident
-        start_dt = incident.start_time or assignment.assigned_at
+        role_part = assignment.get_role_display()
+        basis_part = assignment.get_deployment_basis_display()
+        counts = assignment.counts_toward_days_served
+        kind = "EXTRAORDINARY" if counts else "OPERATIONAL"
 
-        if incident.end_time is not None:
-            end_dt: datetime | None = incident.end_time
-            ongoing = False
-        elif incident.status == IncidentStatus.CLOSED:
-            end_dt = incident.updated_at
-            ongoing = False
-        else:
-            end_dt = None
-            ongoing = True
-
-        start_d = local_date_from_datetime(start_dt)
-        if start_d is None:
+        periods = list(assignment.periods.all())
+        if not periods:
+            # Legacy edge case: assignment without periods — skip rather than
+            # inventing a full-incident span.
             continue
 
-        if ongoing:
-            period_end: date | None = None
-        else:
-            period_end = local_date_from_datetime(end_dt) or start_d
-
-        role_part = assignment.get_role_display()
-        label = f"{incident.incident_number or '—'} — {incident.title}"
-        if role_part:
-            label = f"{label} ({role_part})"
-        sort_key = start_dt if start_dt else timezone.now()
-
-        rows.append(
-            ServiceLogRow(
-                deployment_kind="OPERATIONAL",
-                label=label,
-                period_start=start_d,
-                period_end=period_end,
-                incident_pk=incident.pk,
-                sort_key=sort_key,
-                assigned_by_display=_user_display_name(assignment.assigned_by),
-            ),
-        )
+        for period in periods:
+            start_d = period.start_date
+            period_end = period.effective_end_date()
+            label = f"{incident.incident_number or '—'} — {incident.title}"
+            if role_part:
+                label = f"{label} ({role_part})"
+            if basis_part:
+                label = f"{label} [{basis_part}]"
+            sort_key = timezone.make_aware(
+                datetime(start_d.year, start_d.month, start_d.day, 0, 0, 0),
+            )
+            rows.append(
+                ServiceLogRow(
+                    deployment_kind=kind,
+                    label=label,
+                    period_start=start_d,
+                    period_end=period_end,
+                    incident_pk=incident.pk,
+                    sort_key=sort_key,
+                    assigned_by_display=_user_display_name(assignment.assigned_by),
+                ),
+            )
 
     # ── Monthly CSV Office (O) or QRT (Q) ─────────────────────────────────────
     for month_row in volunteer.office_duty_months.all():
@@ -302,8 +299,9 @@ def build_year_summary(rows: list[ServiceLogRow]) -> list[dict[str, Any]]:
     """
     Produce one summary dict per calendar year that overlaps any deployment.
 
-    ``operational_days`` is informational only (incident experience).
-    ``total_days`` = office_days + qrt_days + bandobust_days + training_days.
+    ``operational_days`` is informational (QRT-basis incident experience).
+    ``extraordinary_days`` count toward wages.
+    ``total_days`` = office + qrt + bandobust + training + extraordinary.
     """
     if not rows:
         return []
@@ -314,17 +312,26 @@ def build_year_summary(rows: list[ServiceLogRow]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for year in range(min_year, max_year + 1):
         operational_days = 0
+        extraordinary_days = 0
         office_days = 0
         qrt_days = 0
         bandobust_days = 0
         training_days = 0
         for row in rows:
             if row.deployment_kind == "OPERATIONAL":
-                # Informational only — do not add to total_days.
                 end_d = effective_end_date_for_row(row)
                 overlap = days_overlap_calendar_year(row.period_start, end_d, year)
                 if overlap:
                     operational_days += overlap
+                continue
+
+            if row.deployment_kind == "EXTRAORDINARY":
+                end_d = effective_end_date_for_row(row)
+                overlap = days_overlap_calendar_year(row.period_start, end_d, year)
+                if overlap:
+                    # Show in the operational experience column *and* credit wages.
+                    operational_days += overlap
+                    extraordinary_days += overlap
                 continue
 
             if row.deployment_kind in {"OFFICE", "QRT"}:
@@ -357,11 +364,18 @@ def build_year_summary(rows: list[ServiceLogRow]) -> list[dict[str, Any]]:
             {
                 "year": year,
                 "operational_days": operational_days,
+                "extraordinary_days": extraordinary_days,
                 "office_days": office_days,
                 "qrt_days": qrt_days,
                 "bandobust_days": bandobust_days,
                 "training_days": training_days,
-                "total_days": office_days + qrt_days + bandobust_days + training_days,
+                "total_days": (
+                    office_days
+                    + qrt_days
+                    + bandobust_days
+                    + training_days
+                    + extraordinary_days
+                ),
             },
         )
     return result

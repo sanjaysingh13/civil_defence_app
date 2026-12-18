@@ -107,7 +107,36 @@ def test_build_year_summary_operational_excluded_from_total(monkeypatch):
     assert row["bandobust_days"] == 8
     # 1 May–5 May inclusive = 5 days
     assert row["training_days"] == 5
+    assert row["extraordinary_days"] == 0
     assert row["total_days"] == 10 + 20 + 8 + 5
+
+
+def test_build_year_summary_extraordinary_counts_toward_total(monkeypatch):
+    """Extraordinary incident periods add to total_days; QRT-basis do not."""
+    fixed = timezone.make_aware(datetime(2026, 6, 15, 12, 0, 0))
+    monkeypatch.setattr(timezone, "localdate", lambda: fixed.date())
+    rows = [
+        ServiceLogRow(
+            deployment_kind="OPERATIONAL",
+            label="QRT stint",
+            period_start=date(2026, 3, 1),
+            period_end=date(2026, 3, 2),
+            incident_pk=1,
+            sort_key=fixed,
+        ),
+        ServiceLogRow(
+            deployment_kind="EXTRAORDINARY",
+            label="Extra force",
+            period_start=date(2026, 3, 10),
+            period_end=date(2026, 3, 12),
+            incident_pk=1,
+            sort_key=fixed,
+        ),
+    ]
+    summary = build_year_summary(rows)
+    assert summary[0]["operational_days"] == 2 + 3
+    assert summary[0]["extraordinary_days"] == 3
+    assert summary[0]["total_days"] == 3
 
 
 def test_build_year_summary_bandobust_spans_months_and_years():

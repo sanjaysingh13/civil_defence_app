@@ -81,6 +81,21 @@ class IncidentAssignmentRole(models.TextChoices):
     OTHER = "OTHER", _("Other")
 
 
+class DeploymentBasis(models.TextChoices):
+    """
+    Why this volunteer is on the incident (wage implications).
+
+    QRT — drawn from the unit's Quick Response Team; days are operational
+    experience only (QRT wages already come from the monthly CSV).
+
+    EXTRAORDINARY — force beyond available QRTs; period days count toward
+    days served / wages in the volunteer service log.
+    """
+
+    QRT = "QRT", _("QRT")
+    EXTRAORDINARY = "EXTRAORDINARY", _("Extraordinary")
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # INCIDENT
 # ─────────────────────────────────────────────────────────────────────────────
@@ -430,13 +445,10 @@ class IncidentAssignment(TimeStampedModel):
     """
     Assignment of a Volunteer to an Incident response team.
 
-    A single incident may involve many volunteers; a volunteer may be deployed
-    to multiple incidents over time.  The through-table lets us record the
-    volunteer's role in this specific incident.
-
-    TODO: Add deployment_basis (QRT vs extraordinary) when assigning volunteers.
-    Default QRT. Extraordinary = larger force than available QRTs; those days
-    may later count toward days served. Do not implement until product asks.
+    One row per volunteer per incident. Actual days on site are recorded as
+    child ``IncidentAssignmentPeriod`` rows (a flood may have several stints
+    as people are recalled and redeployed). Role and deployment basis stay on
+    this parent row for the whole incident.
     """
 
     incident = models.ForeignKey(
@@ -459,6 +471,17 @@ class IncidentAssignment(TimeStampedModel):
         choices=IncidentAssignmentRole,
         default=IncidentAssignmentRole.FIREFIGHTER,
         help_text=_("Role this volunteer fills on this incident."),
+    )
+
+    deployment_basis = models.CharField(
+        _("Deployment Basis"),
+        max_length=32,
+        choices=DeploymentBasis,
+        default=DeploymentBasis.QRT,
+        help_text=_(
+            "QRT = operational experience only. "
+            "Extraordinary = period days count toward days served."
+        ),
     )
 
     assigned_at = models.DateTimeField(_("Assigned At"), auto_now_add=True)
@@ -488,6 +511,111 @@ class IncidentAssignment(TimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.volunteer.name} → {self.incident.title}"
+
+    @property
+    def counts_toward_days_served(self) -> bool:
+        """Extraordinary deployments credit period days toward wage totals."""
+        return self.deployment_basis == DeploymentBasis.EXTRAORDINARY
+
+    def duty_days(self) -> int:
+        """
+        Inclusive calendar days across all periods on this assignment.
+
+        Open-ended periods (blank end_date) use each period's effective end
+        (incident close, or today while the incident is still open).
+        """
+        return sum(period.inclusive_duty_days() for period in self.periods.all())
+
+
+class IncidentAssignmentPeriod(TimeStampedModel):
+    """
+    One continuous stint of a volunteer on an incident.
+
+    ``end_date`` blank means the stint runs until the incident closes (or is
+    still ongoing if the incident is open) — same behaviour short incidents
+    had when duty was inferred from the whole incident span.
+    """
+
+    assignment = models.ForeignKey(
+        IncidentAssignment,
+        verbose_name=_("Assignment"),
+        on_delete=models.CASCADE,
+        related_name="periods",
+    )
+
+    start_date = models.DateField(_("Duty Start Date"))
+
+    end_date = models.DateField(
+        _("Duty End Date"),
+        null=True,
+        blank=True,
+        help_text=_(
+            "Leave blank if the volunteer stayed until the incident closed "
+            "(or is still on site while the incident is open)."
+        ),
+    )
+
+    class Meta:
+        verbose_name = _("Incident Assignment Period")
+        verbose_name_plural = _("Incident Assignment Periods")
+        ordering = ["start_date", "pk"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(end_date__isnull=True)
+                | models.Q(end_date__gte=models.F("start_date")),
+                name="incident_period_end_on_or_after_start",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        end_label = self.end_date.isoformat() if self.end_date else "open"
+        return (
+            f"{self.assignment.volunteer.name}: "
+            f"{self.start_date.isoformat()} → {end_label}"
+        )
+
+    def clean(self):
+        """Form/admin validation mirroring the DB check constraint."""
+        super().clean()
+        if self.end_date is not None and self.start_date and self.end_date < self.start_date:
+            raise ValidationError(
+                {"end_date": _("End date cannot be before start date.")},
+            )
+
+    def effective_end_date(self):
+        """
+        Last calendar day of this stint for display and day counts.
+
+        Explicit ``end_date`` wins. Otherwise fall back to the incident's
+        close time (``end_time``, or ``updated_at`` when already CLOSED).
+        Returns ``None`` while the incident is still open and no end was set.
+        """
+        if self.end_date is not None:
+            return self.end_date
+
+        incident = self.assignment.incident
+        if incident.end_time is not None:
+            end_dt = incident.end_time
+            if timezone.is_naive(end_dt):
+                end_dt = timezone.make_aware(end_dt, timezone.get_current_timezone())
+            return timezone.localtime(end_dt).date()
+
+        if incident.status == IncidentStatus.CLOSED:
+            end_dt = incident.updated_at
+            if timezone.is_naive(end_dt):
+                end_dt = timezone.make_aware(end_dt, timezone.get_current_timezone())
+            return timezone.localtime(end_dt).date()
+
+        return None
+
+    def inclusive_duty_days(self) -> int:
+        """Inclusive day count; open stints count through today."""
+        end = self.effective_end_date()
+        if end is None:
+            end = timezone.localdate()
+        if end < self.start_date:
+            return 0
+        return (end - self.start_date).days + 1
 
 
 # ─────────────────────────────────────────────────────────────────────────────
